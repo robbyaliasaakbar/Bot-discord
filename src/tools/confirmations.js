@@ -16,6 +16,14 @@ const CONFIRM_NO_PREFIX = 'confirm_no:';
 
 const pendingConfirmations = new Map();
 
+export function getConfirmationTtlMs(settings) {
+  const ttlSeconds = Number(settings?.confirmations?.ttlSeconds);
+  if (Number.isFinite(ttlSeconds) && ttlSeconds >= 1) {
+    return Math.round(ttlSeconds * 1000);
+  }
+  return CONFIRMATION_TTL_MS;
+}
+
 export function createPendingConfirmation({
   toolName,
   args,
@@ -26,6 +34,10 @@ export function createPendingConfirmation({
   triggerMessageId,
   ttlMs = CONFIRMATION_TTL_MS,
 }) {
+  const effectiveTtlMs =
+    Number.isFinite(Number(ttlMs)) && Number(ttlMs) > 0
+      ? Math.round(Number(ttlMs))
+      : CONFIRMATION_TTL_MS;
   const id = randomBytes(6).toString('hex');
   const entry = {
     id,
@@ -36,8 +48,10 @@ export function createPendingConfirmation({
     guildId,
     channelId,
     triggerMessageId,
+    ttlMs: effectiveTtlMs,
+    ttlSeconds: Math.max(1, Math.round(effectiveTtlMs / 1000)),
     createdAt: Date.now(),
-    expiresAt: Date.now() + ttlMs,
+    expiresAt: Date.now() + effectiveTtlMs,
     timer: null,
   };
 

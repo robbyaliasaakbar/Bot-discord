@@ -92,13 +92,51 @@ export function extractMentionedChannels(message) {
 
 /**
  * Mengecek apakah pesan berasal dari channel yang diizinkan.
- * Jika daftar kosong, semua channel diizinkan.
+ * Mendukung Set/Array ID (kompatibilitas lama) maupun objek settings.chat
+ * dengan mode 'all' | 'whitelist' | 'blacklist'.
  */
 export function isChannelAllowed(channelId, allowedChannelIds) {
-  if (!allowedChannelIds || allowedChannelIds.size === 0) {
+  const id = String(channelId || '');
+  if (!allowedChannelIds) {
     return true;
   }
-  return allowedChannelIds.has(channelId);
+
+  if (allowedChannelIds instanceof Set) {
+    if (allowedChannelIds.size === 0) return true;
+    return allowedChannelIds.has(id);
+  }
+
+  if (Array.isArray(allowedChannelIds)) {
+    if (allowedChannelIds.length === 0) return true;
+    return allowedChannelIds.includes(id);
+  }
+
+  if (typeof allowedChannelIds === 'object') {
+    const mode = String(allowedChannelIds.allowedChannelMode || 'all').trim().toLowerCase();
+    const allowedSet = new Set(
+      Array.isArray(allowedChannelIds.allowedChannelIds)
+        ? allowedChannelIds.allowedChannelIds.map(String)
+        : []
+    );
+    const ignoredSet = new Set(
+      Array.isArray(allowedChannelIds.ignoredChannelIds)
+        ? allowedChannelIds.ignoredChannelIds.map(String)
+        : []
+    );
+
+    if (mode === 'all') {
+      return true;
+    }
+    if (mode === 'blacklist') {
+      return !ignoredSet.has(id);
+    }
+    if (mode === 'whitelist') {
+      return !ignoredSet.has(id) && allowedSet.has(id);
+    }
+    return true;
+  }
+
+  return true;
 }
 
 /**

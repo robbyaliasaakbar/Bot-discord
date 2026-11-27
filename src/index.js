@@ -1,3 +1,4 @@
+import './bootstrapEnv.js';
 import {
   AttachmentBuilder,
   Client,
@@ -7,19 +8,31 @@ import {
   PermissionFlagsBits,
 } from 'discord.js';
 import { getVoiceConnections } from '@discordjs/voice';
-import { config } from './config.js';
+import { assertBotConfig, config } from './config.js';
 import {
+  clearChannelHistory,
   generateReply,
+  getChannelHistoriesSnapshot,
+  getHistoryStats,
   getMemoryStore,
+  getPermissionsStore,
   getPromptStatus,
+  getSettingsStore,
   recordConfirmationOutcome,
   syncMemoryStore,
+  updateChannelHistoryMessage,
 } from './ai.js';
 import { executeDiscordTool, getCallerAuthority } from './tools/discordTools.js';
+import {
+  evaluateControlAccess,
+  evaluateToolAccess,
+} from './tools/permissionRegistry.js';
 import {
   buildImageCooldownMessage,
   buildImageReadyMessage,
   clearAllImageCooldowns,
+  clearImageCooldown,
+  getImageCooldownSnapshot,
 } from './tools/imageCooldown.js';
 import { downloadAndProcessAttachments } from './utils/attachments.js';
 import {
@@ -35,10 +48,14 @@ import {
   checkVoiceControlPermission,
   cycleMusicLoopInGuild,
   formatQueueText,
+  getAllActiveMusicSessions,
   getMusicQueueState,
   parseMusicControlCustomId,
   pauseMusicInGuild,
   resumeMusicInGuild,
+  setMusicLoopInGuild,
+  setMusicRuntimeHooks,
+  setMusicVolumeInGuild,
   skipMusicInGuild,
   stopAllMusic,
   stopMusicPlayback,
@@ -51,6 +68,10 @@ import {
   isChannelAllowed,
   splitMessage,
 } from './utils/discord.js';
+import { createBotIpcServer } from './ipc/botIpcServer.js';
+
+// Fail-closed jika variabel wajib di .env belum diisi
+assertBotConfig();
 
 const client = new Client({
   intents: [
@@ -61,9 +82,42 @@ const client = new Client({
   ],
 });
 
+setMusicRuntimeHooks({
+  getControlsPolicy: () => {
+    const cachedSettings = getSettingsStore().getCachedSnapshot()?.data;
+    const cachedPermissions = getPermissionsStore().getCachedSnapshot()?.data;
+    return {
+      controlsEnabled: cachedSettings?.music?.controlsEnabled !== false,
+      controls: cachedPermissions?.controls || null,
+    };
+  },
+});
+
 const activeStopwatchTimers = new Set();
 
-function startCooldownStopwatch(sentMessage, readyAt) {
+function resolveMusicControlTarget(musicAction, guildId) {
+  switch (musicAction) {
+    case 'toggle_pause': {
+      const queueState = getMusicQueueState(guildId);
+      return {
+        controlName: 'music_button_toggle_pause',
+        toolName: queueState.paused ? 'resume_music' : 'pause_music',
+      };
+    }
+    case 'skip':
+      return { controlName: 'music_button_skip', toolName: 'skip_music' };
+    case 'stop':
+      return { controlName: 'music_button_stop', toolName: 'stop_music' };
+    case 'loop':
+      return { controlName: 'music_button_loop', toolName: 'set_music_loop' };
+    case 'queue':
+      return { controlName: 'music_button_queue', toolName: 'get_music_queue' };
+    default:
+      return null;
+  }
+}
+
+function startCooldownStopwatch(sentMessage, readyAt, totalCooldownSeconds = 60) {
   if (!sentMessage || !readyAt || readyAt <= Date.now()) return;
 
   const readyAtUnix = Math.ceil(readyAt / 1000);
@@ -90,7 +144,11 @@ function startCooldownStopwatch(sentMessage, readyAt) {
     const remainingSeconds = Math.ceil(remainingMs / 1000);
     sentMessage
       .edit({
-        content: buildImageCooldownMessage({ remainingSeconds, readyAtUnix }),
+        content: buildImageCooldownMessage({
+          remainingSeconds,
+          readyAtUnix,
+          totalCooldownSeconds,
+        }),
         allowedMentions: { parse: [] },
       })
       .catch(cleanup);
@@ -102,7 +160,7 @@ function startCooldownStopwatch(sentMessage, readyAt) {
     cleanup();
     sentMessage
       .edit({
-        content: buildImageReadyMessage(),
+        content: buildImageReadyMessage(totalCooldownSeconds),
         allowedMentions: { parse: [] },
       })
       .catch(() => {});
@@ -150,7 +208,20 @@ function formatConfirmedOutcome(entry, result) {
 
 client.once(Events.ClientReady, async (readyClient) => {
   console.log(`[Discord] Bot online sebagai ${readyClient.user.tag}`);
-  console.log(`[AI] Model: ${config.openaiModel} | Base URL: ${config.openaiBaseUrl}`);
+
+  const [loadedSettings, loadedPerms] = await Promise.all([
+    getSettingsStore().load().catch(() => null),
+    getPermissionsStore().load().catch(() => null),
+  ]);
+  const settings = loadedSettings?.settings;
+  const activeModel = settings?.chat?.openaiModelOverride?.trim() || config.openaiModel;
+  console.log(`[AI] Model: ${activeModel} | Base URL: ${config.openaiBaseUrl}`);
+
+  if (loadedPerms?.policy) {
+    console.log(
+      `[Permissions] Katalog ${Object.keys(loadedPerms.policy.tools).length} tools & ${Object.keys(loadedPerms.policy.controls).length} kontrol aktif (auto-reload).`
+    );
+  }
 
   const promptStatus = await getPromptStatus().catch(() => null);
   if (promptStatus?.source === 'file') {
@@ -179,12 +250,17 @@ client.once(Events.ClientReady, async (readyClient) => {
     );
   }
 
-  if (config.allowedChannelIds.size > 0) {
+  const chatCfg = settings?.chat;
+  if (chatCfg?.allowedChannelMode === 'whitelist') {
     console.log(
-      `[Filter] Aktif di ${config.allowedChannelIds.size} channel tertentu: ${[
-        ...config.allowedChannelIds,
-      ].join(', ')}`
+      `[Filter] Mode whitelist aktif di ${chatCfg.allowedChannelIds.length} channel: ${chatCfg.allowedChannelIds.join(', ')}`
     );
+  } else if (chatCfg?.allowedChannelMode === 'blacklist') {
+    console.log(
+      `[Filter] Mode blacklist aktif mengabaikan ${chatCfg.ignoredChannelIds.length} channel.`
+    );
+  } else {
+    console.log('[Filter] Mode channel: semua channel diizinkan.');
   }
 });
 
@@ -201,10 +277,13 @@ client.on(Events.MessageCreate, async (message) => {
     ignoreRoles: true,
   });
 
-  if (!isChannelAllowed(message.channelId, config.allowedChannelIds)) {
+  const loadedSettings = await getSettingsStore().load().catch(() => null);
+  const channelFilter = loadedSettings?.settings?.chat || config.allowedChannelIds;
+
+  if (!isChannelAllowed(message.channelId, channelFilter)) {
     if (isMentioned) {
       console.log(
-        `[Filter] Mention di #${message.channel?.name || message.channelId} (${message.channelId}) diabaikan karena tidak terdaftar di ALLOWED_CHANNEL_IDS.`
+        `[Filter] Mention di #${message.channel?.name || message.channelId} (${message.channelId}) diabaikan oleh filter channel (${loadedSettings?.settings?.chat?.allowedChannelMode || 'env'}).`
       );
     }
     return;
@@ -316,6 +395,9 @@ client.on(Events.MessageCreate, async (message) => {
       showMusicControls,
       outputAttachments,
       cooldownNotice,
+      controlsPolicy,
+      musicControlsEnabled,
+      confirmationTtlSeconds,
     } = await generateReply({
       channelId: message.channelId,
       authorId: message.author.id,
@@ -323,6 +405,7 @@ client.on(Events.MessageCreate, async (message) => {
       invokerMember,
       isBotAdmin: authority.isAuthorizedAdmin,
       authorityLevel: authority.roleLabel,
+      authority,
       mentionedUsers,
       mentionedRoles,
       mentionedChannels,
@@ -341,11 +424,18 @@ client.on(Events.MessageCreate, async (message) => {
     const chunks = splitMessage(replyText);
     const activeConfirmations = pendingConfirmations.slice(0, 5);
     const confirmationRows = activeConfirmations.map((item) => buildConfirmationRow(item.id));
+    const musicControlRow =
+      showMusicControls && musicControlsEnabled !== false
+        ? buildMusicControlRow(message.guildId, {
+            controlsEnabled: musicControlsEnabled !== false,
+            controls: controlsPolicy,
+          })
+        : null;
     const attachedRows =
       confirmationRows.length > 0
         ? confirmationRows
-        : showMusicControls
-          ? [buildMusicControlRow(message.guildId)]
+        : musicControlRow
+          ? [musicControlRow]
           : [];
     const discordFiles = (outputAttachments || []).map(
       (att) => new AttachmentBuilder(att.buffer, { name: att.name })
@@ -380,7 +470,11 @@ client.on(Events.MessageCreate, async (message) => {
     }
 
     if (lastSentMessage && cooldownNotice?.reason === 'cooldown' && cooldownNotice.readyAt) {
-      startCooldownStopwatch(lastSentMessage, cooldownNotice.readyAt);
+      const totalCooldownSeconds =
+        cooldownNotice.totalCooldownSeconds ??
+        loadedSettings?.settings?.media?.imageCooldownSeconds ??
+        60;
+      startCooldownStopwatch(lastSentMessage, cooldownNotice.readyAt, totalCooldownSeconds);
     }
 
     if (lastSentMessage && activeConfirmations.length > 0) {
@@ -389,8 +483,9 @@ client.on(Events.MessageCreate, async (message) => {
           const updatedRows = activeConfirmations.map((c) =>
             buildConfirmationRow(c.id, !inspectPendingConfirmation(c.id))
           );
+          const ttlSec = expiredEntry.ttlSeconds || confirmationTtlSeconds || 60;
           await lastSentMessage.edit({
-            content: `Waktu habis. Perintah ${expiredEntry.summary} aku batalkan karena tidak ada konfirmasi dalam 60 detik.`,
+            content: `Waktu habis. Perintah ${expiredEntry.summary} aku batalkan karena tidak ada konfirmasi dalam ${ttlSec} detik.`,
             components: updatedRows,
             allowedMentions: { parse: [] },
           });
@@ -429,14 +524,70 @@ client.on(Events.InteractionCreate, async (interaction) => {
     });
     const adminUser = musicAuthority.isAuthorizedAdmin;
 
+    const [loadedSettings, loadedPerms] = await Promise.all([
+      getSettingsStore().load(),
+      getPermissionsStore().load(),
+    ]);
+    const settings = loadedSettings.settings;
+    const permissions = loadedPerms.policy;
+
+    if (settings.music.controlsEnabled === false) {
+      await interaction
+        .reply({
+          content: 'Tombol kontrol musik sedang dinonaktifkan sementara oleh pengelola server.',
+          flags: MessageFlags.Ephemeral,
+        })
+        .catch(() => {});
+      return;
+    }
+
+    const controlTarget = resolveMusicControlTarget(musicAction, interaction.guildId);
+    if (!controlTarget) return;
+
+    // Tutup celah bypass tombol musik: wajib lolos kontrol UI dan izin tool musik terkait
+    const controlAccess = evaluateControlAccess({
+      controlName: controlTarget.controlName,
+      authority: musicAuthority,
+      userId: interaction.user.id,
+      permissions,
+    });
+    if (!controlAccess.allowed) {
+      await interaction
+        .reply({
+          content: controlAccess.error,
+          flags: MessageFlags.Ephemeral,
+        })
+        .catch(() => {});
+      return;
+    }
+
+    const toolAccess = evaluateToolAccess({
+      toolName: controlTarget.toolName,
+      authority: musicAuthority,
+      userId: interaction.user.id,
+      channelId: interaction.channelId,
+      permissions,
+    });
+    if (!toolAccess.allowed) {
+      await interaction
+        .reply({
+          content: toolAccess.error,
+          flags: MessageFlags.Ephemeral,
+        })
+        .catch(() => {});
+      return;
+    }
+
+    const rowPolicy = {
+      controlsEnabled: settings.music.controlsEnabled,
+      controls: permissions.controls,
+    };
+
     if (musicAction === 'queue') {
       if (!adminUser) {
         const botMember = interaction.guild.members.me || (await interaction.guild.members.fetchMe());
         const botVoice = await botMember.voice.fetch(true).catch(() => botMember.voice);
         if (botVoice?.channel) {
-          const invokerMember = await interaction.guild.members
-            .fetch(interaction.user.id)
-            .catch(() => null);
           const invokerPerms = invokerMember
             ? botVoice.channel.permissionsFor?.(invokerMember)
             : null;
@@ -489,8 +640,9 @@ client.on(Events.InteractionCreate, async (interaction) => {
         return;
       }
 
+      const nextRow = buildMusicControlRow(interaction.guildId, rowPolicy);
       await interaction
-        .update({ components: [buildMusicControlRow(interaction.guildId)] })
+        .update({ components: nextRow ? [nextRow] : [] })
         .catch(() => {});
       await interaction
         .followUp({
@@ -513,8 +665,9 @@ client.on(Events.InteractionCreate, async (interaction) => {
         return;
       }
 
+      const nextRow = buildMusicControlRow(interaction.guildId, rowPolicy);
       await interaction
-        .update({ components: [buildMusicControlRow(interaction.guildId)] })
+        .update({ components: nextRow ? [nextRow] : [] })
         .catch(() => {});
       return;
     }
@@ -532,10 +685,11 @@ client.on(Events.InteractionCreate, async (interaction) => {
       const skipMsg = res.next_track
         ? `${res.skipped_title} dilewati atas permintaan <@${interaction.user.id}>.\nSedang diputar sekarang: ${res.next_track.title} (${res.next_track.duration}).`
         : `${res.skipped_title} dilewati atas permintaan <@${interaction.user.id}>. Antrean musik sudah habis.`;
+      const nextRow = res.next_track ? buildMusicControlRow(interaction.guildId, rowPolicy) : null;
       await interaction
         .followUp({
           content: skipMsg,
-          components: res.next_track ? [buildMusicControlRow(interaction.guildId)] : [],
+          components: nextRow ? [nextRow] : [],
           allowedMentions: { parse: [] },
         })
         .catch(() => {});
@@ -581,7 +735,32 @@ client.on(Events.InteractionCreate, async (interaction) => {
     botAdminUserIds: config.botAdminUserIds,
   });
 
-  if (!confirmAuthority.isAuthorizedAdmin) {
+  const [loadedSettings, loadedPerms] = await Promise.all([
+    getSettingsStore().load(),
+    getPermissionsStore().load(),
+  ]);
+  const settings = loadedSettings.settings;
+  const permissions = loadedPerms.policy;
+
+  const inspected = inspectPendingConfirmation(parsed.id);
+  if (inspected) {
+    const toolAccess = evaluateToolAccess({
+      toolName: inspected.toolName,
+      authority: confirmAuthority,
+      userId: interaction.user.id,
+      channelId: interaction.channelId || inspected.channelId,
+      permissions,
+    });
+    if (!toolAccess.allowed) {
+      await interaction
+        .reply({
+          content: toolAccess.error,
+          flags: MessageFlags.Ephemeral,
+        })
+        .catch(() => {});
+      return;
+    }
+  } else if (!confirmAuthority.isAuthorizedAdmin) {
     await interaction
       .reply({
         content:
@@ -615,9 +794,10 @@ client.on(Events.InteractionCreate, async (interaction) => {
   }
 
   if (consumed.status === 'expired') {
+    const ttlSec = consumed.entry.ttlSeconds || settings.confirmations.ttlSeconds || 60;
     await interaction
       .update({
-        content: `Waktu habis. Perintah ${consumed.entry.summary} sudah lewat 60 detik, jadi aku batalkan.`,
+        content: `Waktu habis. Perintah ${consumed.entry.summary} sudah lewat ${ttlSec} detik, jadi aku batalkan.`,
         components: [buildConfirmationRow(parsed.id, true)],
         allowedMentions: { parse: [] },
       })
@@ -629,7 +809,12 @@ client.on(Events.InteractionCreate, async (interaction) => {
 
   if (parsed.decision === 'no') {
     const cancelledText = `Dibatalkan. Perintah ${entry.summary} tidak jadi aku jalankan.`;
-    recordConfirmationOutcome(interaction.channelId, 'No', cancelledText);
+    recordConfirmationOutcome(
+      interaction.channelId,
+      'No',
+      cancelledText,
+      settings.chat.maxHistoryMessages
+    );
 
     await interaction
       .update({
@@ -656,11 +841,18 @@ client.on(Events.InteractionCreate, async (interaction) => {
       confirmationMessageId: interaction.message?.id,
       botAdminUserIds: config.botAdminUserIds,
       memoryStore: getMemoryStore(),
+      permissions,
+      settings,
       confirmed: true,
     });
 
     const outcomeText = formatConfirmedOutcome(entry, result);
-    recordConfirmationOutcome(interaction.channelId, 'Yes', outcomeText);
+    recordConfirmationOutcome(
+      interaction.channelId,
+      'Yes',
+      outcomeText,
+      settings.chat.maxHistoryMessages
+    );
 
     await interaction
       .editReply({
@@ -687,8 +879,13 @@ client.on(Events.Error, (error) => {
   console.error('[Discord Client Error]', error);
 });
 
-// Matikan koneksi Discord dengan rapi saat proses dihentikan (Ctrl+C / PM2 stop)
-function shutdown(signal) {
+let shuttingDown = false;
+let ipcServer = null;
+
+async function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+
   console.log(`[System] Menerima sinyal ${signal}, mematikan bot...`);
   for (const timer of activeStopwatchTimers) {
     clearTimeout(timer);
@@ -701,14 +898,53 @@ function shutdown(signal) {
     conn.destroy();
   }
   clearAllPendingConfirmations();
+
+  if (ipcServer) {
+    await ipcServer.stop().catch(() => {});
+    ipcServer = null;
+  }
+
   client.destroy();
   process.exit(0);
 }
 
+ipcServer = createBotIpcServer({
+  socketPath: config.botIpcPath,
+  client,
+  musicActions: {
+    getAllActiveMusicSessions,
+    pauseMusicInGuild,
+    resumeMusicInGuild,
+    skipMusicInGuild,
+    stopMusicPlayback,
+    setMusicVolumeInGuild,
+    setMusicLoopInGuild,
+  },
+  clearHistory: clearChannelHistory,
+  clearCooldown: clearImageCooldown,
+  getHistoryStats,
+  getHistoriesSnapshot: getChannelHistoriesSnapshot,
+  updateHistoryMessage: updateChannelHistoryMessage,
+  getCooldownSnapshot: getImageCooldownSnapshot,
+  onShutdown: (sig) => shutdown(sig),
+});
+
+ipcServer
+  .start()
+  .then(({ socketPath }) => {
+    console.log(`[IPC] Server aktif di ${socketPath}`);
+  })
+  .catch((err) => {
+    console.warn('[IPC Warning] Gagal membuka UDS IPC server:', err?.message || err);
+  });
+
 process.on('SIGINT', () => shutdown('SIGINT'));
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 
-client.login(config.discordToken).catch((error) => {
+client.login(config.discordToken).catch(async (error) => {
   console.error('[Login Error] Gagal login ke Discord:', error?.message || error);
+  if (ipcServer) {
+    await ipcServer.stop().catch(() => {});
+  }
   process.exit(1);
 });

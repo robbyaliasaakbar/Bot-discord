@@ -26,6 +26,26 @@ const MAX_QUEUE_SIZE = 50;
 const MAX_PLAYLIST_IMPORT = 10;
 const MUSIC_CTRL_PREFIX = 'music_ctrl:';
 
+let runtimeHooks = {
+  getControlsPolicy: null,
+};
+
+export function setMusicRuntimeHooks(hooks = {}) {
+  runtimeHooks = {
+    ...runtimeHooks,
+    ...hooks,
+  };
+}
+
+function clampMusicInt(value, min, max, fallback) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  const intVal = Math.trunc(num);
+  if (intVal < min) return min;
+  if (intVal > max) return max;
+  return intVal;
+}
+
 const defaultVoiceDeps = {
   createAudioPlayer,
   createAudioResource,
@@ -150,41 +170,90 @@ export function parseMusicControlCustomId(customId) {
   return null;
 }
 
-export function buildMusicControlRow(guildId) {
+export function buildMusicControlRow(guildId, controlsPolicy = null) {
   const state = guildMusicStates.get(guildId);
+  const effectivePolicy = controlsPolicy ?? state?.controlsPolicy ?? runtimeHooks.getControlsPolicy?.() ?? null;
+
+  if (effectivePolicy && effectivePolicy.controlsEnabled === false) {
+    return null;
+  }
+
+  const controlsMap =
+    effectivePolicy && typeof effectivePolicy === 'object'
+      ? effectivePolicy.controls || effectivePolicy
+      : null;
+
+  const isButtonEnabled = (controlName) => {
+    if (!controlsMap || typeof controlsMap !== 'object') return true;
+    const entry = controlsMap[controlName];
+    if (!entry || typeof entry !== 'object') return true;
+    return entry.enabled !== false;
+  };
+
   const paused = Boolean(state?.paused);
   const loopMode = state?.loopMode || 'off';
   const loopLabel =
     loopMode === 'track' ? 'Loop: Lagu' : loopMode === 'queue' ? 'Loop: Queue' : 'Loop: Off';
 
-  return new ActionRowBuilder().addComponents(
-    new ButtonBuilder()
-      .setCustomId(`${MUSIC_CTRL_PREFIX}toggle_pause`)
-      .setLabel(paused ? 'Resume' : 'Pause')
-      .setStyle(ButtonStyle.Primary),
-    new ButtonBuilder()
-      .setCustomId(`${MUSIC_CTRL_PREFIX}skip`)
-      .setLabel('Skip')
-      .setStyle(ButtonStyle.Secondary),
-    new ButtonBuilder()
-      .setCustomId(`${MUSIC_CTRL_PREFIX}stop`)
-      .setLabel('Stop')
-      .setStyle(ButtonStyle.Danger),
-    new ButtonBuilder()
-      .setCustomId(`${MUSIC_CTRL_PREFIX}loop`)
-      .setLabel(loopLabel)
-      .setStyle(ButtonStyle.Secondary),
-    new ButtonBuilder()
-      .setCustomId(`${MUSIC_CTRL_PREFIX}queue`)
-      .setLabel('Queue')
-      .setStyle(ButtonStyle.Secondary)
-  );
+  const buttons = [];
+  if (isButtonEnabled('music_button_toggle_pause')) {
+    buttons.push(
+      new ButtonBuilder()
+        .setCustomId(`${MUSIC_CTRL_PREFIX}toggle_pause`)
+        .setLabel(paused ? 'Resume' : 'Pause')
+        .setStyle(ButtonStyle.Primary)
+    );
+  }
+  if (isButtonEnabled('music_button_skip')) {
+    buttons.push(
+      new ButtonBuilder()
+        .setCustomId(`${MUSIC_CTRL_PREFIX}skip`)
+        .setLabel('Skip')
+        .setStyle(ButtonStyle.Secondary)
+    );
+  }
+  if (isButtonEnabled('music_button_stop')) {
+    buttons.push(
+      new ButtonBuilder()
+        .setCustomId(`${MUSIC_CTRL_PREFIX}stop`)
+        .setLabel('Stop')
+        .setStyle(ButtonStyle.Danger)
+    );
+  }
+  if (isButtonEnabled('music_button_loop')) {
+    buttons.push(
+      new ButtonBuilder()
+        .setCustomId(`${MUSIC_CTRL_PREFIX}loop`)
+        .setLabel(loopLabel)
+        .setStyle(ButtonStyle.Secondary)
+    );
+  }
+  if (isButtonEnabled('music_button_queue')) {
+    buttons.push(
+      new ButtonBuilder()
+        .setCustomId(`${MUSIC_CTRL_PREFIX}queue`)
+        .setLabel('Queue')
+        .setStyle(ButtonStyle.Secondary)
+    );
+  }
+
+  if (buttons.length === 0) {
+    return null;
+  }
+
+  return new ActionRowBuilder().addComponents(...buttons);
 }
 
 export async function resolveTracksWithYtdlp(
   validatedInput,
-  { ytdlpPath = getDefaultYtdlpPath(), requestedById, requestedByName }
+  {
+    ytdlpPath = getDefaultYtdlpPath(),
+    requestedById,
+    requestedByName,
+    maxPlaylistImport = MAX_PLAYLIST_IMPORT,
+  }
 ) {
+  const effectivePlaylistLimit = clampMusicInt(maxPlaylistImport, 1, 50, MAX_PLAYLIST_IMPORT);
   const isDedicatedPlaylist =
     validatedInput.isUrl &&
     /youtube\.com\/playlist/i.test(validatedInput.value);
@@ -200,7 +269,7 @@ export async function resolveTracksWithYtdlp(
     'node',
     '--dump-single-json',
     ...(isDedicatedPlaylist
-      ? ['--flat-playlist', '--playlist-end', String(MAX_PLAYLIST_IMPORT)]
+      ? ['--flat-playlist', '--playlist-end', String(effectivePlaylistLimit)]
       : ['--no-playlist']),
     '-f',
     'bestaudio[acodec=opus]/bestaudio/best',
@@ -392,9 +461,22 @@ function defaultStreamFactory(track, volume, { ytdlpPath, ffmpegPath, voiceDeps 
   };
 }
 
-function getOrCreateGuildState(guild, { voiceDeps = defaultVoiceDeps, streamFactory = defaultStreamFactory } = {}) {
+function getOrCreateGuildState(
+  guild,
+  {
+    voiceDeps = defaultVoiceDeps,
+    streamFactory = defaultStreamFactory,
+    musicSettings = null,
+    controlsPolicy = null,
+  } = {}
+) {
   let state = guildMusicStates.get(guild.id);
-  if (state) return state;
+  if (state) {
+    if (controlsPolicy !== null) {
+      state.controlsPolicy = controlsPolicy;
+    }
+    return state;
+  }
 
   const player = voiceDeps.createAudioPlayer({
     behaviors: {
@@ -403,6 +485,8 @@ function getOrCreateGuildState(guild, { voiceDeps = defaultVoiceDeps, streamFact
     },
   });
 
+  const initialVolume = clampMusicInt(musicSettings?.defaultVolume, 0, 150, 100);
+
   state = {
     guildId: guild.id,
     guild,
@@ -410,12 +494,16 @@ function getOrCreateGuildState(guild, { voiceDeps = defaultVoiceDeps, streamFact
     player,
     queue: [],
     current: null,
-    volume: 100,
+    volume: initialVolume,
     loopMode: 'off',
     paused: false,
     playToken: 0,
     hasStartedPlaying: false,
     suppressNextIdle: false,
+    trackStartedAt: null,
+    pausedAt: null,
+    pausedAccumulatedMs: 0,
+    controlsPolicy,
     activeResource: null,
     activeCleanup: null,
     activeGetError: null,
@@ -428,10 +516,21 @@ function getOrCreateGuildState(guild, { voiceDeps = defaultVoiceDeps, streamFact
   player.on(voiceDeps.AudioPlayerStatus.Playing, () => {
     state.hasStartedPlaying = true;
     state.paused = false;
+    const now = Date.now();
+    if (!state.trackStartedAt) {
+      state.trackStartedAt = now;
+    }
+    if (state.pausedAt) {
+      state.pausedAccumulatedMs += Math.max(0, now - state.pausedAt);
+      state.pausedAt = null;
+    }
   });
 
   player.on(voiceDeps.AudioPlayerStatus.Paused, () => {
     state.paused = true;
+    if (!state.pausedAt) {
+      state.pausedAt = Date.now();
+    }
   });
 
   player.on(voiceDeps.AudioPlayerStatus.Idle, async () => {
@@ -468,10 +567,11 @@ function getOrCreateGuildState(guild, { voiceDeps = defaultVoiceDeps, streamFact
 
     const nextTrack = startNextTrack(state);
     if (nextTrack && state.textChannel) {
+      const controlRow = buildMusicControlRow(guild.id);
       await state.textChannel
         .send({
           content: `Sedang diputar: ${nextTrack.title} (${nextTrack.durationText}), diminta oleh ${nextTrack.requestedByName}.`,
-          components: [buildMusicControlRow(guild.id)],
+          ...(controlRow ? { components: [controlRow] } : {}),
           allowedMentions: { parse: [] },
         })
         .catch(() => {});
@@ -504,10 +604,11 @@ function getOrCreateGuildState(guild, { voiceDeps = defaultVoiceDeps, streamFact
 
     const nextTrack = startNextTrack(state);
     if (nextTrack && state.textChannel) {
+      const controlRow = buildMusicControlRow(guild.id);
       await state.textChannel
         .send({
           content: `Lanjut ke lagu berikutnya: ${nextTrack.title} (${nextTrack.durationText}).`,
-          components: [buildMusicControlRow(guild.id)],
+          ...(controlRow ? { components: [controlRow] } : {}),
           allowedMentions: { parse: [] },
         })
         .catch(() => {});
@@ -526,6 +627,9 @@ function startNextTrack(state) {
   state.activeGetError = null;
   state.hasStartedPlaying = false;
   state.paused = false;
+  state.trackStartedAt = null;
+  state.pausedAt = null;
+  state.pausedAccumulatedMs = 0;
 
   if (state.queue.length === 0) {
     state.current = null;
@@ -534,6 +638,7 @@ function startNextTrack(state) {
 
   const next = state.queue.shift();
   state.current = next;
+  state.trackStartedAt = Date.now();
 
   const streamed = state.streamFactory(next, state.volume, {
     ytdlpPath: state.ytdlpPath,
@@ -682,6 +787,8 @@ export async function playMusicInGuild({
   isAdmin,
   query,
   volume,
+  musicSettings = null,
+  controlsPolicy = null,
   voiceDeps = defaultVoiceDeps,
   trackResolver = resolveTracksWithYtdlp,
   streamFactory = defaultStreamFactory,
@@ -691,13 +798,26 @@ export async function playMusicInGuild({
     return { ok: false, error: validated.error };
   }
 
+  const maxQueueSize = clampMusicInt(musicSettings?.maxQueueSize, 1, 200, MAX_QUEUE_SIZE);
+  const maxPlaylistImport = clampMusicInt(
+    musicSettings?.maxPlaylistImport,
+    1,
+    50,
+    MAX_PLAYLIST_IMPORT
+  );
+
   const botMember = guild.members.me || (await guild.members.fetchMe());
   const botVoice = await botMember.voice.fetch(true).catch(() => botMember.voice);
   const existingConn = voiceDeps.getVoiceConnection(guild.id);
   const currentBotChannelId = botVoice?.channelId || existingConn?.joinConfig?.channelId || null;
 
   const invokerVoice = await invokerMember.voice.fetch(true).catch(() => invokerMember.voice);
-  const state = getOrCreateGuildState(guild, { voiceDeps, streamFactory });
+  const state = getOrCreateGuildState(guild, {
+    voiceDeps,
+    streamFactory,
+    musicSettings,
+    controlsPolicy,
+  });
   state.textChannel = textChannel || state.textChannel;
 
   if (volume !== undefined) {
@@ -772,10 +892,10 @@ export async function playMusicInGuild({
     }
   }
 
-  if (state.queue.length >= MAX_QUEUE_SIZE) {
+  if (state.queue.length >= maxQueueSize) {
     return {
       ok: false,
-      error: `Antrean musik sudah penuh (maksimal ${MAX_QUEUE_SIZE} lagu).`,
+      error: `Antrean musik sudah penuh (maksimal ${maxQueueSize} lagu).`,
     };
   }
 
@@ -785,6 +905,7 @@ export async function playMusicInGuild({
       ytdlpPath: state.ytdlpPath,
       requestedById: invokerMember.id,
       requestedByName: invokerName,
+      maxPlaylistImport,
     });
   } catch (err) {
     return { ok: false, error: err?.message || 'Gagal mencari lagu.' };
@@ -804,8 +925,12 @@ export async function playMusicInGuild({
 
   connResult.connection.subscribe?.(state.player);
 
-  const availableSlots = MAX_QUEUE_SIZE - state.queue.length;
+  const availableSlots = maxQueueSize - state.queue.length;
   const acceptedTracks = tracks.slice(0, Math.max(1, availableSlots));
+
+  const controlsEnabled = musicSettings?.controlsEnabled !== false;
+  const shouldShowControls =
+    controlsEnabled && Boolean(buildMusicControlRow(guild.id, controlsPolicy));
 
   const wasIdle = !state.current;
   state.queue.push(...acceptedTracks);
@@ -825,7 +950,7 @@ export async function playMusicInGuild({
       },
       queued_extra: acceptedTracks.length - 1,
       volume: state.volume,
-      show_controls: true,
+      show_controls: shouldShowControls,
     };
   }
 
@@ -842,7 +967,7 @@ export async function playMusicInGuild({
     })),
     queue_position: state.queue.length - acceptedTracks.length + 1,
     volume: state.volume,
-    show_controls: true,
+    show_controls: shouldShowControls,
   };
 }
 
@@ -856,6 +981,9 @@ export function pauseMusicInGuild(guildId) {
   }
   state.player.pause(true);
   state.paused = true;
+  if (!state.pausedAt) {
+    state.pausedAt = Date.now();
+  }
   return {
     ok: true,
     action: 'pause_music',
@@ -870,6 +998,10 @@ export function resumeMusicInGuild(guildId) {
   }
   if (!state.paused) {
     return { ok: false, error: `Lagu ${state.current.title} sedang diputar, tidak dalam keadaan dijeda.` };
+  }
+  if (state.pausedAt) {
+    state.pausedAccumulatedMs += Math.max(0, Date.now() - state.pausedAt);
+    state.pausedAt = null;
   }
   state.player.unpause();
   state.paused = false;
@@ -903,7 +1035,7 @@ export function skipMusicInGuild(guildId) {
     next_track: next
       ? { title: next.title, duration: next.durationText, requested_by: next.requestedByName }
       : null,
-    show_controls: Boolean(next),
+    show_controls: Boolean(next) && Boolean(buildMusicControlRow(guildId)),
   };
 }
 
@@ -917,6 +1049,9 @@ export function stopMusicPlayback(guildId) {
   state.queue.length = 0;
   state.current = null;
   state.paused = false;
+  state.trackStartedAt = null;
+  state.pausedAt = null;
+  state.pausedAccumulatedMs = 0;
   state.loopMode = 'off';
   state.playToken += 1;
 
@@ -1053,6 +1188,60 @@ export function formatQueueText(queueState) {
   }
 
   return lines.join('\n');
+}
+
+function computeElapsedMs(state, now = Date.now()) {
+  if (!state?.current || !state.trackStartedAt) return 0;
+  const effectiveNow = state.paused && state.pausedAt ? state.pausedAt : now;
+  const rawElapsed = Math.max(0, effectiveNow - state.trackStartedAt - (state.pausedAccumulatedMs || 0));
+  if (typeof state.current.durationSeconds === 'number' && state.current.durationSeconds > 0) {
+    return Math.min(rawElapsed, Math.round(state.current.durationSeconds * 1000));
+  }
+  return rawElapsed;
+}
+
+export function getAllActiveMusicSessions(now = Date.now()) {
+  const sessions = [];
+  for (const state of guildMusicStates.values()) {
+    if (!state.current && state.queue.length === 0) continue;
+    sessions.push({
+      guildId: state.guildId,
+      guildName: state.guild?.name || state.guildId,
+      playing: Boolean(state.current),
+      paused: Boolean(state.paused),
+      volume: state.volume,
+      loopMode: state.loopMode,
+      currentTrack: state.current
+        ? {
+            title: state.current.title,
+            author: state.current.author || null,
+            durationMs:
+              typeof state.current.durationSeconds === 'number' &&
+              Number.isFinite(state.current.durationSeconds)
+                ? Math.round(state.current.durationSeconds * 1000)
+                : null,
+            durationText: state.current.durationText,
+            elapsedMs: computeElapsedMs(state, now),
+            url: state.current.url || null,
+            requestedBy: state.current.requestedByName || null,
+          }
+        : null,
+      queue: state.queue.slice(0, 15).map((t, index) => ({
+        position: index + 1,
+        title: t.title,
+        author: t.author || null,
+        durationMs:
+          typeof t.durationSeconds === 'number' && Number.isFinite(t.durationSeconds)
+            ? Math.round(t.durationSeconds * 1000)
+            : null,
+        durationText: t.durationText,
+        url: t.url || null,
+        requestedBy: t.requestedByName || null,
+      })),
+      totalQueued: state.queue.length,
+    });
+  }
+  return sessions;
 }
 
 export function stopAllMusic() {

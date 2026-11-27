@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { withFileLock } from './fileLock.js';
 
 export const VALID_MEMORY_CATEGORIES = new Set(['member', 'rule', 'event', 'fact', 'general']);
 export const VALID_PROFILE_ROLES = new Set(['super_admin', 'discord_admin', 'member']);
@@ -403,11 +404,24 @@ export function renderMemoryMarkdown(input) {
   return lines.join('\n');
 }
 
+function sha256Hex(text) {
+  return createHash('sha256').update(String(text ?? ''), 'utf8').digest('hex');
+}
+
 async function writeFileAtomic(targetPath, data) {
-  await fs.mkdir(path.dirname(targetPath), { recursive: true });
-  const tempPath = `${targetPath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
-  await fs.writeFile(tempPath, data, 'utf8');
-  await fs.rename(tempPath, targetPath);
+  const dir = path.dirname(targetPath);
+  await fs.mkdir(dir, { recursive: true });
+  const tempPath = path.join(
+    dir,
+    `.${path.basename(targetPath)}.tmp-${process.pid}-${Date.now()}-${randomBytes(4).toString('hex')}`
+  );
+  try {
+    await fs.writeFile(tempPath, data, 'utf8');
+    await fs.rename(tempPath, targetPath);
+  } catch (err) {
+    await fs.unlink(tempPath).catch(() => {});
+    throw err;
+  }
 }
 
 function normalizeStorePayload(raw) {
@@ -434,10 +448,32 @@ function normalizeStorePayload(raw) {
 }
 
 export function createMemoryStore({ mdPath, jsonPath, maxEntries = 100 }) {
+  let configuredMaxEntries =
+    typeof maxEntries === 'function' ? maxEntries : Number(maxEntries) || 100;
   let queue = Promise.resolve();
 
+  function resolveMaxEntries() {
+    const raw =
+      typeof configuredMaxEntries === 'function' ? configuredMaxEntries() : configuredMaxEntries;
+    const parsed = Number.parseInt(raw, 10);
+    return Number.isInteger(parsed) && parsed >= 1 ? parsed : 100;
+  }
+
+  function setMaxEntries(nextMax) {
+    if (typeof nextMax === 'function') {
+      configuredMaxEntries = nextMax;
+    } else {
+      const parsed = Number.parseInt(nextMax, 10);
+      if (Number.isInteger(parsed) && parsed >= 1) {
+        configuredMaxEntries = parsed;
+      }
+    }
+    return resolveMaxEntries();
+  }
+
   function withLock(task) {
-    const run = queue.then(task, task);
+    const runTask = () => withFileLock(mdPath, task);
+    const run = queue.then(runTask, runTask);
     queue = run.catch(() => {});
     return run;
   }
@@ -451,19 +487,27 @@ export function createMemoryStore({ mdPath, jsonPath, maxEntries = 100 }) {
     }
   }
 
-  async function writeBoth({ memberProfiles = [], entries = [] }, { writeMd = true } = {}) {
+  async function writeBoth(
+    { memberProfiles = [], entries = [] },
+    { writeMd = true, rawMdText = null } = {}
+  ) {
+    let mdText = rawMdText;
     if (writeMd) {
-      const mdText = renderMemoryMarkdown({ memberProfiles, entries });
+      mdText = renderMemoryMarkdown({ memberProfiles, entries });
       await writeFileAtomic(mdPath, mdText);
+    } else if (typeof mdText !== 'string') {
+      mdText = await fs.readFile(mdPath, 'utf8');
     }
 
     const mdStat = await fs.stat(mdPath);
+    const mdSha256 = sha256Hex(mdText);
     const payload = {
       version: 2,
       source: {
         mdFile: path.basename(mdPath),
         mdMtimeMs: mdStat.mtimeMs,
         mdSize: mdStat.size,
+        mdSha256,
         syncedAt: new Date().toISOString(),
       },
       memberProfiles,
@@ -497,20 +541,23 @@ export function createMemoryStore({ mdPath, jsonPath, maxEntries = 100 }) {
       );
     }
 
-    // Kasus 3: data/memory.json sudah sinkron dengan mtime dan ukuran memory.md
+    const rawMd = await fs.readFile(mdPath, 'utf8');
+    const mdSha256 = sha256Hex(rawMd);
+
+    // Kasus 3: data/memory.json sudah sinkron dengan mtime, ukuran, dan sha256 memory.md
     if (
       existingJson &&
       existingJson.version >= 2 &&
       existingJson.source?.mdMtimeMs === mdStat.mtimeMs &&
-      existingJson.source?.mdSize === mdStat.size
+      existingJson.source?.mdSize === mdStat.size &&
+      existingJson.source?.mdSha256 === mdSha256
     ) {
       return existingJson;
     }
 
-    // Kasus 4: memory.md baru diedit manual atau data/memory.json belum ada, kompilasi ulang JSON
-    const rawMd = await fs.readFile(mdPath, 'utf8');
+    // Kasus 4: memory.md baru diedit manual, sha256 berbeda, atau data/memory.json belum ada, kompilasi ulang JSON
     const parsed = parseMemoryMarkdown(rawMd);
-    return writeBoth(parsed, { writeMd: false });
+    return writeBoth(parsed, { writeMd: false, rawMdText: rawMd });
   }
 
   async function listMemberProfiles({ userId = null, role = null } = {}) {
@@ -595,10 +642,11 @@ export function createMemoryStore({ mdPath, jsonPath, maxEntries = 100 }) {
         }
       }
 
-      if (!existing && memberProfiles.length >= maxEntries) {
+      const currentMaxEntries = resolveMaxEntries();
+      if (!existing && memberProfiles.length >= currentMaxEntries) {
         return {
           ok: false,
-          error: `Kapasitas profil member sudah penuh (${maxEntries} member).`,
+          error: `Kapasitas profil member sudah penuh (${currentMaxEntries} member).`,
         };
       }
 
@@ -854,10 +902,11 @@ export function createMemoryStore({ mdPath, jsonPath, maxEntries = 100 }) {
         return { ok: true, action: 'updated', entry: updated };
       }
 
-      if (entries.length >= maxEntries) {
+      const currentMaxEntries = resolveMaxEntries();
+      if (entries.length >= currentMaxEntries) {
         return {
           ok: false,
-          error: `Memori sudah penuh (${maxEntries} catatan). Hapus catatan yang tidak diperlukan dulu.`,
+          error: `Memori sudah penuh (${currentMaxEntries} catatan). Hapus catatan yang tidak diperlukan dulu.`,
         };
       }
 
@@ -1148,6 +1197,9 @@ export function createMemoryStore({ mdPath, jsonPath, maxEntries = 100 }) {
   return {
     mdPath,
     jsonPath,
+    setMaxEntries,
+    getMaxEntries: resolveMaxEntries,
+    withLock,
     sync: () => withLock(syncAndReadJsonUnlocked),
     listMemberProfiles,
     getMemberProfile,
