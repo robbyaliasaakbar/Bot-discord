@@ -6,6 +6,17 @@ Seluruh catatan perubahan penting pada proyek **Aisyah Discord AI Chatbot** dido
 
 ## [2026-11-27]
 
+### v1.8.0 — Kasta Otoritas: Super Admin (`BOT_ADMIN_USER_IDS`) > Administrator Discord
+**Tanggal:** 27 November 2026
+- **Added (`src/tools/discordTools.js`, `src/ai.js`, `src/index.js`):**
+  - Member yang memiliki permission **`Administrator`** di server Discord (atau Server Owner) sekarang otomatis mendapat akses penuh ke seluruh 18 tool admin dan tombol konfirmasi `Yes / No`.
+  - Menambahkan helper `isDiscordAdministrator`, `getCallerAuthority` (`super_admin` > `discord_admin` > `member`), dan `validateSuperAdminProtection`.
+- **Security (Proteksi Kasta Tertinggi):**
+  - **Super Admin (`BOT_ADMIN_USER_IDS`) kebal mutlak** terhadap semua aksi dari Administrator Discord (`kick_member`, `ban_member`, `timeout_member`, `update_member_roles`, `set_nickname`, `move_member_voice`, `voice_moderate_member`, maupun `purge_messages` baik langsung maupun massal).
+  - Sebaliknya, Super Admin tetap dapat menjalankan seluruh aksi tersebut terhadap member berizin `Administrator` Discord (mengikuti batas hierarki role & kepemilikan server Discord).
+- **Updated (`prompt.md`, `prompt.example.md`, `README.md`, `test/discord.test.js`):**
+  - Mendokumentasikan hierarki 3 kasta (`super_admin` > `discord_admin` > `member`) dan menambah unit test proteksi kasta.
+
 ### v1.7.1 — Panduan Kontribusi, PR CI Check, & Lisensi Apache 2.0
 **Tanggal:** 27 November 2026
 - **Added (`CONTRIBUTING.md`, `LICENSE`, `.github/workflows/ci.yml`):**

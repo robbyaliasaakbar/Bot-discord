@@ -9,7 +9,7 @@ import {
 import { getVoiceConnections } from '@discordjs/voice';
 import { config } from './config.js';
 import { generateReply, getPromptStatus, recordConfirmationOutcome } from './ai.js';
-import { executeDiscordTool, isBotAdmin } from './tools/discordTools.js';
+import { executeDiscordTool, getCallerAuthority } from './tools/discordTools.js';
 import {
   buildImageCooldownMessage,
   buildImageReadyMessage,
@@ -112,10 +112,14 @@ function formatConfirmedOutcome(entry, result) {
 
   switch (entry.toolName) {
     case 'purge_messages': {
-      const skippedNote =
-        result.skipped_older_than_14_days > 0
-          ? ` (${result.skipped_older_than_14_days} pesan >14 hari dilewati Discord)`
-          : '';
+      const notes = [];
+      if (result.skipped_older_than_14_days > 0) {
+        notes.push(`${result.skipped_older_than_14_days} pesan >14 hari dilewati Discord`);
+      }
+      if (result.skipped_protected_super_admin > 0) {
+        notes.push(`${result.skipped_protected_super_admin} pesan Super Admin dilindungi`);
+      }
+      const skippedNote = notes.length > 0 ? ` (${notes.join(', ')})` : '';
       return `✅ **Selesai:** **${result.deleted_count}** pesan berhasil dihapus${skippedNote}.`;
     }
     case 'kick_member':
@@ -144,11 +148,11 @@ client.once(Events.ClientReady, async (readyClient) => {
 
   if (config.botAdminUserIds.size === 0) {
     console.warn(
-      '[Security] BOT_ADMIN_USER_IDS masih kosong. Semua aksi moderasi/tool dinonaktifkan sampai kamu mengisi User ID admin di .env.'
+      '[Security] BOT_ADMIN_USER_IDS kosong. Aksi admin hanya mengikuti Administrator server Discord tanpa Super Admin pemilik bot.'
     );
   } else {
     console.log(
-      `[Security] Aksi admin/moderasi diizinkan untuk ${config.botAdminUserIds.size} admin bot.`
+      `[Security] Kasta aktif: ${config.botAdminUserIds.size} Super Admin (kasta tertinggi) > Administrator server Discord.`
     );
   }
 
@@ -267,12 +271,20 @@ client.on(Events.MessageCreate, async (message) => {
         ? 'Tolong lihat, baca, dan jelaskan isi gambar atau file yang dilampirkan ini.'
         : '');
 
+    const invokerMember =
+      message.member || (await message.guild.members.fetch(message.author.id).catch(() => null));
+
     const authorName =
-      message.member?.displayName ||
+      invokerMember?.displayName ||
       message.author.globalName ||
       message.author.username;
 
-    const isBotAdmin = config.botAdminUserIds.has(message.author.id);
+    const authority = getCallerAuthority({
+      invokerId: message.author.id,
+      invokerMember,
+      guild: message.guild,
+      botAdminUserIds: config.botAdminUserIds,
+    });
 
     const {
       text: replyText,
@@ -284,7 +296,9 @@ client.on(Events.MessageCreate, async (message) => {
       channelId: message.channelId,
       authorId: message.author.id,
       authorName,
-      isBotAdmin,
+      invokerMember,
+      isBotAdmin: authority.isAuthorizedAdmin,
+      authorityLevel: authority.roleLabel,
       mentionedUsers,
       mentionedRoles,
       mentionedChannels,
@@ -380,7 +394,16 @@ client.on(Events.InteractionCreate, async (interaction) => {
   const musicAction = parseMusicControlCustomId(interaction.customId);
   if (musicAction) {
     if (!interaction.guild) return;
-    const adminUser = isBotAdmin(interaction.user.id, config.botAdminUserIds);
+    const invokerMember =
+      interaction.member ||
+      (await interaction.guild.members.fetch(interaction.user.id).catch(() => null));
+    const musicAuthority = getCallerAuthority({
+      invokerId: interaction.user.id,
+      invokerMember,
+      guild: interaction.guild,
+      botAdminUserIds: config.botAdminUserIds,
+    });
+    const adminUser = musicAuthority.isAuthorizedAdmin;
 
     if (musicAction === 'queue') {
       if (!adminUser) {
@@ -521,10 +544,24 @@ client.on(Events.InteractionCreate, async (interaction) => {
   const parsed = parseConfirmationCustomId(interaction.customId);
   if (!parsed) return;
 
-  if (!isBotAdmin(interaction.user.id, config.botAdminUserIds)) {
+  const confirmMember =
+    interaction.member ||
+    (interaction.guild
+      ? await interaction.guild.members.fetch(interaction.user.id).catch(() => null)
+      : null);
+
+  const confirmAuthority = getCallerAuthority({
+    invokerId: interaction.user.id,
+    invokerMember: confirmMember,
+    guild: interaction.guild,
+    botAdminUserIds: config.botAdminUserIds,
+  });
+
+  if (!confirmAuthority.isAuthorizedAdmin) {
     await interaction
       .reply({
-        content: 'Akses ditolak: hanya admin bot yang terdaftar yang boleh menekan tombol ini.',
+        content:
+          'Akses ditolak: hanya pemilik bot atau Administrator server Discord yang boleh menekan tombol ini.',
         flags: MessageFlags.Ephemeral,
       })
       .catch(() => {});
@@ -589,6 +626,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
       guild: interaction.guild,
       channel: interaction.channel,
       invokerId: interaction.user.id,
+      invokerMember: confirmMember,
       botUserId: client.user.id,
       triggerMessageId: entry.triggerMessageId,
       confirmationMessageId: interaction.message?.id,

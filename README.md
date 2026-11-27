@@ -67,8 +67,12 @@ Dapat digunakan oleh semua member di channel yang diizinkan (`ALLOWED_CHANNEL_ID
   - Tombol kontrol interaktif di chat (`⏸️ Pause/Resume`, `⏭️ Skip`, `⏹️ Stop`, `🔁 Loop`, `📜 Queue`).
   - Kontrol playback hanya diizinkan bagi member yang berada di voice channel yang sama dengan bot.
 
-### 2. Fitur Admin & Moderasi (Khusus `BOT_ADMIN_USER_IDS`)
-18 tool admin terkunci ketat dan tidak dikirim ke AI untuk member non-admin:
+### 2. Fitur Admin & Moderasi (`BOT_ADMIN_USER_IDS` & `Administrator` Discord)
+18 tool admin terkunci ketat dan tidak dikirim ke AI untuk member biasa (`is_bot_admin=false`), dengan **hierarki kasta kekuasaan**:
+1. **Super Admin (`BOT_ADMIN_USER_IDS`):** kasta tertinggi, memiliki kuasa penuh terhadap semua member termasuk pemegang izin `Administrator` Discord.
+2. **Administrator Discord (`PermissionFlagsBits.Administrator` / Server Owner):** otomatis mendapat kontrol penuh atas 18 tool admin terhadap member server, namun berada di bawah kasta Super Admin dan **tidak bisa menyentuh/memoderasi akun Super Admin** sama sekali.
+
+Daftar 18 tool admin:
 - **Informasi:** `get_server_info`, `get_member_info`, `list_roles`, `list_channels`
 - **Role:** `update_member_roles`, `create_role`, `delete_role` *(konfirmasi Yes/No)*
 - **Channel & Voice Admin:** `create_channel`, `edit_channel`, `delete_channel` *(konfirmasi Yes/No)*, `move_member_voice`, `voice_moderate_member`
@@ -78,7 +82,7 @@ Dapat digunakan oleh semua member di channel yang diizinkan (`ALLOWED_CHANNEL_ID
 
 ## Mekanisme Keamanan
 
-1. **Fail-Closed Admin Gate:** Jika `BOT_ADMIN_USER_IDS` kosong, seluruh 18 tool admin otomatis mati. Tool admin tidak disertakan dalam payload AI untuk member biasa sekaligus ditolak di `executeDiscordTool`.
+1. **Hierarki Kasta & Fail-Closed Admin Gate:** Tool admin hanya dibuka untuk Super Admin (`BOT_ADMIN_USER_IDS`) dan Discord Server `Administrator`. Target berstatus Super Admin selalu ditolak keras jika pengirim hanya `Administrator` server (termasuk perlindungan pesan saat `purge_messages`). Tool admin tidak disertakan dalam payload AI untuk member biasa sekaligus ditolak di `executeDiscordTool`.
 2. **Konfirmasi Tombol Interaktif (`Yes` / `No`):** Aksi destruktif (`purge_messages`, `kick_member`, `ban_member`, `delete_role`, `delete_channel`) selalu membuat token sekali pakai (*single-use*, TTL 60 detik) dan hanya dapat ditekan oleh pengirim perintah asli yang merupakan admin bot.
 3. **Hardcoded Cooldown Gambar + Stopwatch:** Setelah `generate_image` atau `edit_image` sukses, user harus menunggu **60 detik** sebelum boleh meminta lagi. Permintaan di masa jeda langsung dijawab dengan pesan hardcoded + stopwatch mundur (tanpa diparafrase AI). Kegagalan provider tidak menghanguskan cooldown.
 4. **Anti-SSRF & Sanitasi File:** URL musik menolak alamat lokal/privat (`127.0.0.1`, `localhost`, IP privat RFC1918, `file://`, dll.). Lampiran hanya diunduh dari CDN Discord HTTPS, dan nama file output disanitasi dari path traversal serta ekstensi eksekusi berbahaya.

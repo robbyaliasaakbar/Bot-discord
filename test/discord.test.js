@@ -16,13 +16,16 @@ import {
 import {
   discordTools,
   executeDiscordTool,
+  getCallerAuthority,
   getToolsForUser,
   isBotAdmin,
+  isDiscordAdministrator,
   normalizeRoleColor,
   parseChannelId,
   parseRoleId,
   parseSnowflakeId,
   validateModerationTarget,
+  validateSuperAdminProtection,
 } from '../src/tools/discordTools.js';
 import {
   buildConfirmationRow,
@@ -1354,6 +1357,255 @@ test('image provider mendukung images.generate dan fallback chat completions mul
     },
   });
   assert.equal(fallbackRes.buffer.toString('utf8'), 'hello-image');
+});
+
+test('kasta kekuasaan: Discord Administrator punya akses admin ke member biasa, kebal terhadap Super Admin tidak berlaku, dan Super Admin dapat menindak Administrator', async () => {
+  clearAllPendingConfirmations();
+
+  const superAdminId = '111111111111111111';
+  const discordAdminId = '222222222222222222';
+  const regularMemberId = '333333333333333333';
+  const botAdminUserIds = new Set([superAdminId]);
+
+  const actionsTaken = [];
+
+  const superAdminMember = {
+    id: superAdminId,
+    displayName: 'MasRobby',
+    user: { username: 'ohbor', bot: false },
+    permissions: new PermissionsBitField([]),
+    kickable: true,
+    bannable: true,
+    moderatable: true,
+    manageable: true,
+    roles: {
+      cache: new Collection(),
+      highest: { name: 'Member', position: 1 },
+      add: async () => actionsTaken.push('super_role_add'),
+      remove: async () => actionsTaken.push('super_role_remove'),
+    },
+    voice: {
+      channelId: 'vc1',
+      channel: { id: 'vc1', name: 'Lounge' },
+      fetch: async () => superAdminMember.voice,
+      setChannel: async () => actionsTaken.push('super_vc_move'),
+      setMute: async () => actionsTaken.push('super_vc_mute'),
+    },
+    kick: async () => actionsTaken.push('super_kick'),
+    ban: async () => actionsTaken.push('super_ban'),
+    timeout: async () => actionsTaken.push('super_timeout'),
+    setNickname: async () => actionsTaken.push('super_nick'),
+  };
+
+  const discordAdminMember = {
+    id: discordAdminId,
+    displayName: 'AdminServer',
+    user: { username: 'admin1', bot: false },
+    permissions: new PermissionsBitField([PermissionFlagsBits.Administrator]),
+    kickable: true,
+    bannable: true,
+    moderatable: true,
+    manageable: true,
+    roles: {
+      cache: new Collection(),
+      highest: { name: 'Admin', position: 4 },
+      add: async () => actionsTaken.push('admin_role_add'),
+      remove: async () => actionsTaken.push('admin_role_remove'),
+    },
+    voice: {
+      channelId: 'vc1',
+      channel: { id: 'vc1', name: 'Lounge' },
+      fetch: async () => discordAdminMember.voice,
+      setChannel: async () => actionsTaken.push('admin_vc_move'),
+      setMute: async () => actionsTaken.push('admin_vc_mute'),
+    },
+    kick: async () => actionsTaken.push('admin_kick'),
+    ban: async () => actionsTaken.push('admin_ban'),
+    timeout: async () => actionsTaken.push('admin_timeout'),
+    setNickname: async () => actionsTaken.push('admin_nick'),
+  };
+
+  const regularMember = {
+    id: regularMemberId,
+    displayName: 'MemberBiasa',
+    user: { username: 'member1', bot: false },
+    permissions: new PermissionsBitField([]),
+    kickable: true,
+    bannable: true,
+    moderatable: true,
+    manageable: true,
+    roles: { cache: new Collection(), highest: { name: 'Member', position: 1 } },
+    voice: { channelId: null, fetch: async () => regularMember.voice },
+    timeout: async () => actionsTaken.push('member_timeout'),
+    setNickname: async () => actionsTaken.push('member_nick'),
+  };
+
+  const testRole = { id: 'role_vip', name: 'VIP', position: 2, managed: false, editable: true };
+  const botMember = {
+    id: 'bot1',
+    permissions: new PermissionsBitField([PermissionFlagsBits.Administrator]),
+    roles: { highest: { name: 'Aisyah', position: 10 } },
+  };
+
+  let purgedIds = [];
+  const fakeChannel = {
+    id: 'chan1',
+    permissionsFor: () => new PermissionsBitField([PermissionFlagsBits.ManageMessages]),
+    messages: {
+      fetch: async () =>
+        new Collection([
+          ['m_super', { id: 'm_super', author: { id: superAdminId } }],
+          ['m_reg', { id: 'm_reg', author: { id: regularMemberId } }],
+        ]),
+    },
+    bulkDelete: async (candidates) => {
+      purgedIds = candidates.map((m) => m.id);
+      return new Collection(candidates.map((m) => [m.id, m]));
+    },
+  };
+
+  const fakeGuild = {
+    id: 'guild1',
+    ownerId: '999999999999999999',
+    roles: { fetch: async () => new Collection([[testRole.id, testRole]]) },
+    members: {
+      me: botMember,
+      fetch: async (id) => {
+        if (id === superAdminId) return superAdminMember;
+        if (id === discordAdminId) return discordAdminMember;
+        if (id === regularMemberId) return regularMember;
+        throw new Error('not found');
+      },
+    },
+  };
+
+  // 1. Cek getCallerAuthority & isDiscordAdministrator
+  assert.equal(isDiscordAdministrator(discordAdminMember, fakeGuild), true);
+  assert.equal(isDiscordAdministrator(regularMember, fakeGuild), false);
+  assert.equal(
+    getCallerAuthority({ invokerId: superAdminId, invokerMember: superAdminMember, guild: fakeGuild, botAdminUserIds }).roleLabel,
+    'super_admin'
+  );
+  assert.equal(
+    getCallerAuthority({ invokerId: discordAdminId, invokerMember: discordAdminMember, guild: fakeGuild, botAdminUserIds }).roleLabel,
+    'discord_admin'
+  );
+  assert.equal(
+    getCallerAuthority({ invokerId: regularMemberId, invokerMember: regularMember, guild: fakeGuild, botAdminUserIds }).roleLabel,
+    'member'
+  );
+
+  // 2. Discord Admin BISA menindak member biasa
+  const adminTimeoutMember = await executeDiscordTool(
+    'timeout_member',
+    { target: regularMemberId, duration_minutes: 5, reason: 'spam' },
+    { guild: fakeGuild, invokerId: discordAdminId, invokerMember: discordAdminMember, botUserId: 'bot1', botAdminUserIds }
+  );
+  assert.equal(adminTimeoutMember.ok, true);
+  assert.ok(actionsTaken.includes('member_timeout'));
+
+  // 3. Discord Admin TIDAK BISA melakukan apa pun ke Super Admin
+  for (const [toolName, args] of [
+    ['kick_member', { target: superAdminId }],
+    ['ban_member', { target: superAdminId }],
+    ['timeout_member', { target: superAdminId, duration_minutes: 5 }],
+    ['update_member_roles', { target: superAdminId, add_roles: ['VIP'] }],
+    ['set_nickname', { target: superAdminId, nickname: 'Iseng' }],
+    ['move_member_voice', { target: superAdminId, channel: 'disconnect' }],
+    ['voice_moderate_member', { target: superAdminId, server_mute: true }],
+    ['purge_messages', { count: 5, target: superAdminId }],
+  ]) {
+    const blocked = await executeDiscordTool(toolName, args, {
+      guild: fakeGuild,
+      channel: fakeChannel,
+      invokerId: discordAdminId,
+      invokerMember: discordAdminMember,
+      botUserId: 'bot1',
+      botAdminUserIds,
+      confirmed: true,
+    });
+    assert.equal(blocked.ok, false, `${toolName} ke Super Admin wajib ditolak`);
+    assert.match(blocked.error, /Super Admin|kasta tertinggi/i);
+  }
+
+  // 4. Purge massal oleh Discord Admin otomatis melindungi pesan milik Super Admin
+  const massPurge = await executeDiscordTool(
+    'purge_messages',
+    { count: 10 },
+    {
+      guild: fakeGuild,
+      channel: fakeChannel,
+      invokerId: discordAdminId,
+      invokerMember: discordAdminMember,
+      botUserId: 'bot1',
+      botAdminUserIds,
+      confirmed: true,
+    }
+  );
+  assert.equal(massPurge.ok, true);
+  assert.deepEqual(purgedIds, ['m_reg']);
+  assert.equal(massPurge.skipped_protected_super_admin, 1);
+
+  // 5. Super Admin BISA melakukan semua aksi ke Discord Administrator
+  const superKickAdmin = await executeDiscordTool(
+    'kick_member',
+    { target: discordAdminId, reason: 'tes kasta' },
+    { guild: fakeGuild, invokerId: superAdminId, invokerMember: superAdminMember, botUserId: 'bot1', botAdminUserIds, confirmed: true }
+  );
+  assert.equal(superKickAdmin.ok, true);
+
+  const superTimeoutAdmin = await executeDiscordTool(
+    'timeout_member',
+    { target: discordAdminId, duration_minutes: 10 },
+    { guild: fakeGuild, invokerId: superAdminId, invokerMember: superAdminMember, botUserId: 'bot1', botAdminUserIds }
+  );
+  assert.equal(superTimeoutAdmin.ok, true);
+
+  const superNickAdmin = await executeDiscordTool(
+    'set_nickname',
+    { target: discordAdminId, nickname: 'Bawahan' },
+    { guild: fakeGuild, invokerId: superAdminId, invokerMember: superAdminMember, botUserId: 'bot1', botAdminUserIds }
+  );
+  assert.equal(superNickAdmin.ok, true);
+
+  const superRoleAdmin = await executeDiscordTool(
+    'update_member_roles',
+    { target: discordAdminId, add_roles: ['VIP'] },
+    { guild: fakeGuild, invokerId: superAdminId, invokerMember: superAdminMember, botUserId: 'bot1', botAdminUserIds }
+  );
+  assert.equal(superRoleAdmin.ok, true);
+
+  const superMuteAdmin = await executeDiscordTool(
+    'voice_moderate_member',
+    { target: discordAdminId, server_mute: true },
+    { guild: fakeGuild, invokerId: superAdminId, invokerMember: superAdminMember, botUserId: 'bot1', botAdminUserIds }
+  );
+  assert.equal(superMuteAdmin.ok, true);
+
+  assert.ok(actionsTaken.includes('admin_kick'));
+  assert.ok(actionsTaken.includes('admin_timeout'));
+  assert.ok(actionsTaken.includes('admin_nick'));
+  assert.ok(actionsTaken.includes('admin_role_add'));
+  assert.ok(actionsTaken.includes('admin_vc_mute'));
+  assert.equal(actionsTaken.some((a) => a.startsWith('super_')), false);
+
+  assert.ok(
+    validateSuperAdminProtection({
+      targetId: superAdminId,
+      invokerIsSuperAdmin: false,
+      botAdminUserIds,
+    })
+  );
+  assert.equal(
+    validateSuperAdminProtection({
+      targetId: superAdminId,
+      invokerIsSuperAdmin: true,
+      botAdminUserIds,
+    }),
+    null
+  );
+
+  clearAllPendingConfirmations();
 });
 
 

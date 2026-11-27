@@ -735,6 +735,48 @@ export function isBotAdmin(userId, botAdminUserIds) {
   return botAdminUserIds.has(String(userId));
 }
 
+export function isDiscordAdministrator(member, guild) {
+  if (!member) return false;
+  if (guild?.ownerId && member.id === guild.ownerId) {
+    return true;
+  }
+  return Boolean(member.permissions?.has?.(PermissionFlagsBits.Administrator));
+}
+
+export function getCallerAuthority({ invokerId, invokerMember, guild, botAdminUserIds }) {
+  const isSuperAdmin = isBotAdmin(invokerId, botAdminUserIds);
+  if (isSuperAdmin) {
+    return {
+      isAuthorizedAdmin: true,
+      isSuperAdmin: true,
+      isDiscordAdmin: false,
+      roleLabel: 'super_admin',
+    };
+  }
+  const isDiscordAdmin = isDiscordAdministrator(invokerMember, guild);
+  if (isDiscordAdmin) {
+    return {
+      isAuthorizedAdmin: true,
+      isSuperAdmin: false,
+      isDiscordAdmin: true,
+      roleLabel: 'discord_admin',
+    };
+  }
+  return {
+    isAuthorizedAdmin: false,
+    isSuperAdmin: false,
+    isDiscordAdmin: false,
+    roleLabel: 'member',
+  };
+}
+
+export function validateSuperAdminProtection({ targetId, invokerIsSuperAdmin, botAdminUserIds }) {
+  if (!invokerIsSuperAdmin && isBotAdmin(targetId, botAdminUserIds)) {
+    return 'Akses ditolak: Pemilik bot (Super Admin) berada di kasta tertinggi dan tidak dapat dikenai aksi apa pun melalui Aisyah oleh Administrator server.';
+  }
+  return null;
+}
+
 export function parseSnowflakeId(input) {
   const cleaned = String(input || '').trim();
   const mentionMatch = cleaned.match(/^<@!?(\d{17,20})>$/);
@@ -772,7 +814,14 @@ export function normalizeRoleColor(input) {
   return { hex: `#${raw.replace(/^#/, '').toUpperCase()}` };
 }
 
-export function validateModerationTarget({ targetId, invokerId, botUserId, guildOwnerId }) {
+export function validateModerationTarget({
+  targetId,
+  invokerId,
+  invokerIsSuperAdmin = false,
+  botUserId,
+  guildOwnerId,
+  botAdminUserIds,
+}) {
   if (!targetId) {
     return 'Target user ID tidak valid.';
   }
@@ -781,6 +830,14 @@ export function validateModerationTarget({ targetId, invokerId, botUserId, guild
   }
   if (targetId === invokerId) {
     return 'Aksi dibatalkan karena targetnya adalah akun kamu sendiri.';
+  }
+  const superAdminError = validateSuperAdminProtection({
+    targetId,
+    invokerIsSuperAdmin,
+    botAdminUserIds,
+  });
+  if (superAdminError) {
+    return superAdminError;
   }
   if (guildOwnerId && targetId === guildOwnerId) {
     return 'Aksi tidak bisa dilakukan terhadap Owner server.';
@@ -1057,6 +1114,7 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
     guild,
     channel,
     invokerId,
+    invokerMember,
     botUserId,
     triggerMessageId,
     confirmationMessageId,
@@ -1064,13 +1122,26 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
     confirmed = false,
   } = context;
 
-  // Pengaman utama: fail-closed untuk semua tool admin/moderasi; hanya allowlist publik yang boleh dipanggil non-admin
-  const adminAllowed = isBotAdmin(invokerId, botAdminUserIds);
+  let resolvedInvokerMember = invokerMember || null;
+  if (!isBotAdmin(invokerId, botAdminUserIds) && !resolvedInvokerMember && guild?.members?.fetch && invokerId) {
+    resolvedInvokerMember = await guild.members.fetch(invokerId).catch(() => null);
+  }
+
+  const authority = getCallerAuthority({
+    invokerId,
+    invokerMember: resolvedInvokerMember,
+    guild,
+    botAdminUserIds,
+  });
+  const isSuperAdmin = authority.isSuperAdmin;
+  const adminAllowed = authority.isAuthorizedAdmin;
+
+  // Pengaman utama: fail-closed untuk semua tool admin/moderasi; hanya pemilik bot & Discord Administrator yang diizinkan
   if (!adminAllowed && !PUBLIC_TOOL_NAMES.has(toolName)) {
     return {
       ok: false,
       error:
-        'Akses ditolak: hanya pemilik/admin bot yang terdaftar di BOT_ADMIN_USER_IDS yang boleh menjalankan aksi ini.',
+        'Akses ditolak: hanya pemilik bot (BOT_ADMIN_USER_IDS) atau Administrator server Discord yang boleh menjalankan aksi ini.',
     };
   }
 
@@ -1134,6 +1205,8 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
           timed_out_until: member.communicationDisabledUntil
             ? member.communicationDisabledUntil.toISOString()
             : null,
+          is_super_admin: isBotAdmin(member.id, botAdminUserIds),
+          is_discord_administrator: isDiscordAdministrator(member, guild),
           bot_can_kick: member.kickable,
           bot_can_ban: member.bannable,
           bot_can_timeout: member.moderatable,
@@ -1211,6 +1284,13 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
       const resolvedMember = await resolveGuildMember(guild, args.target);
       if (resolvedMember.error) return { ok: false, ...resolvedMember };
       const { member } = resolvedMember;
+
+      const superAdminGuard = validateSuperAdminProtection({
+        targetId: member.id,
+        invokerIsSuperAdmin: isSuperAdmin,
+        botAdminUserIds,
+      });
+      if (superAdminGuard) return { ok: false, error: superAdminGuard };
 
       const resolvedAdd = [];
       for (const roleInput of addInputs) {
@@ -1912,6 +1992,13 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
       if (resolvedMember.error) return { ok: false, ...resolvedMember };
       const { member } = resolvedMember;
 
+      const superAdminGuard = validateSuperAdminProtection({
+        targetId: member.id,
+        invokerIsSuperAdmin: isSuperAdmin,
+        botAdminUserIds,
+      });
+      if (superAdminGuard) return { ok: false, error: superAdminGuard };
+
       const voiceState = await member.voice.fetch(true).catch(() => member.voice);
       if (!voiceState?.channelId) {
         return {
@@ -1986,6 +2073,13 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
       const resolvedMember = await resolveGuildMember(guild, args.target);
       if (resolvedMember.error) return { ok: false, ...resolvedMember };
       const { member } = resolvedMember;
+
+      const superAdminGuard = validateSuperAdminProtection({
+        targetId: member.id,
+        invokerIsSuperAdmin: isSuperAdmin,
+        botAdminUserIds,
+      });
+      if (superAdminGuard) return { ok: false, error: superAdminGuard };
 
       const voiceState = await member.voice.fetch(true).catch(() => member.voice);
       if (!voiceState?.channelId) {
@@ -2213,6 +2307,13 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
       if (resolvedMember.error) return { ok: false, ...resolvedMember };
       const { member } = resolvedMember;
 
+      const superAdminGuard = validateSuperAdminProtection({
+        targetId: member.id,
+        invokerIsSuperAdmin: isSuperAdmin,
+        botAdminUserIds,
+      });
+      if (superAdminGuard) return { ok: false, error: superAdminGuard };
+
       const isSelf = member.id === botUserId;
       if (isSelf) {
         if (
@@ -2277,8 +2378,10 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
       const guardError = validateModerationTarget({
         targetId: member.id,
         invokerId,
+        invokerIsSuperAdmin: isSuperAdmin,
         botUserId,
         guildOwnerId: guild.ownerId,
+        botAdminUserIds,
       });
       if (guardError) return { ok: false, error: guardError };
 
@@ -2331,8 +2434,10 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
       const guardError = validateModerationTarget({
         targetId: member.id,
         invokerId,
+        invokerIsSuperAdmin: isSuperAdmin,
         botUserId,
         guildOwnerId: guild.ownerId,
+        botAdminUserIds,
       });
       if (guardError) return { ok: false, error: guardError };
 
@@ -2378,8 +2483,10 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
       const guardError = validateModerationTarget({
         targetId: member.id,
         invokerId,
+        invokerIsSuperAdmin: isSuperAdmin,
         botUserId,
         guildOwnerId: guild.ownerId,
+        botAdminUserIds,
       });
       if (guardError) return { ok: false, error: guardError };
 
@@ -2519,17 +2626,40 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
         }
       }
 
+      if (targetUserId) {
+        const superAdminGuard = validateSuperAdminProtection({
+          targetId: targetUserId,
+          invokerIsSuperAdmin: isSuperAdmin,
+          botAdminUserIds,
+        });
+        if (superAdminGuard) return { ok: false, error: superAdminGuard };
+      }
+
       const excludedIds = new Set([triggerMessageId, confirmationMessageId].filter(Boolean));
-      const fetchLimit = targetUserId ? 100 : Math.min(count + excludedIds.size + 2, 100);
+      const fetchLimit = targetUserId ? 100 : Math.min(count + excludedIds.size + 5, 100);
       const fetched = await channel.messages.fetch({ limit: fetchLimit });
 
+      let skippedProtectedSuperAdmin = 0;
       const candidates = [...fetched.values()]
         .filter((msg) => !excludedIds.has(msg.id))
         .filter((msg) => (!targetUserId ? true : msg.author?.id === targetUserId))
+        .filter((msg) => {
+          if (!isSuperAdmin && isBotAdmin(msg.author?.id, botAdminUserIds)) {
+            skippedProtectedSuperAdmin += 1;
+            return false;
+          }
+          return true;
+        })
         .slice(0, count);
 
       if (candidates.length === 0) {
-        return { ok: false, error: 'Tidak ada pesan yang cocok untuk dihapus.' };
+        return {
+          ok: false,
+          error:
+            skippedProtectedSuperAdmin > 0
+              ? 'Tidak ada pesan yang boleh dihapus (pesan milik Pemilik Bot / Super Admin dilindungi).'
+              : 'Tidak ada pesan yang cocok untuk dihapus.',
+        };
       }
 
       if (confirmed !== true) {
@@ -2553,6 +2683,7 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
         action: 'purge_messages',
         deleted_count: deleted.size,
         skipped_older_than_14_days: skippedOld,
+        skipped_protected_super_admin: skippedProtectedSuperAdmin,
         filtered_user_id: targetUserId,
       };
     }

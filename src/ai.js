@@ -65,6 +65,7 @@ function formatUserPrompt({
   authorId,
   authorName,
   isBotAdmin,
+  authorityLevel = isBotAdmin ? 'super_admin' : 'member',
   mentionedUsers,
   mentionedRoles,
   mentionedChannels,
@@ -75,7 +76,7 @@ function formatUserPrompt({
   prompt,
 }) {
   const lines = [
-    `[Pengirim: ${authorName} | user_id: ${authorId} | is_bot_admin: ${isBotAdmin}]`,
+    `[Pengirim: ${authorName} | user_id: ${authorId} | authority_level: ${authorityLevel} | is_bot_admin: ${isBotAdmin}]`,
   ];
 
   if (mentionedUsers?.length > 0) {
@@ -121,13 +122,14 @@ function formatHistorySummary({
   authorId,
   authorName,
   isBotAdmin,
+  authorityLevel = isBotAdmin ? 'super_admin' : 'member',
   referencedMessage,
   inputImages,
   inputFiles,
   prompt,
 }) {
   const lines = [
-    `[Pengirim: ${authorName} | user_id: ${authorId} | is_bot_admin: ${isBotAdmin}]`,
+    `[Pengirim: ${authorName} | user_id: ${authorId} | authority_level: ${authorityLevel} | is_bot_admin: ${isBotAdmin}]`,
   ];
   if (referencedMessage) {
     lines.push(`[Membalas pesan dari ${referencedMessage.authorName}]`);
@@ -191,7 +193,9 @@ export async function generateReply({
   channelId,
   authorId,
   authorName,
+  invokerMember,
   isBotAdmin,
+  authorityLevel = isBotAdmin ? 'super_admin' : 'member',
   mentionedUsers,
   mentionedRoles,
   mentionedChannels,
@@ -209,6 +213,7 @@ export async function generateReply({
     authorId,
     authorName,
     isBotAdmin,
+    authorityLevel,
     mentionedUsers,
     mentionedRoles,
     mentionedChannels,
@@ -314,6 +319,7 @@ export async function generateReply({
           guild,
           channel,
           invokerId: authorId,
+          invokerMember,
           botUserId,
           triggerMessageId,
           botAdminUserIds: config.botAdminUserIds,
@@ -381,6 +387,7 @@ export async function generateReply({
     authorId,
     authorName,
     isBotAdmin,
+    authorityLevel,
     referencedMessage,
     inputImages,
     inputFiles,
