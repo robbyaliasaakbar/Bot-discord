@@ -1,6 +1,6 @@
 # Aisyah — Discord AI Chatbot & Assistant
 
-Bot Discord berbasis **Node.js (ESM)** yang dipicu lewat `@mention` dan terhubung ke **provider AI OpenAI-compatible**. Aisyah dirancang untuk menjadi teman ngobrol komunitas yang santai sekaligus asisten server dengan dukungan **35 tool calling** (13 fitur publik untuk seluruh member dan 22 fitur admin terkunci ketat), pemutar musik voice channel, memori jangka panjang terpisah (`memory.md` <-> `data/memory.json`), pembaca/editor dokumen multimodal, serta sistem pembuatan/edit gambar.
+Bot Discord berbasis **Node.js (ESM)** yang dipicu lewat `@mention` dan terhubung ke **provider AI OpenAI-compatible**. Aisyah dirancang untuk menjadi teman ngobrol komunitas yang santai sekaligus asisten server dengan dukungan **37 tool calling** (13 fitur publik untuk seluruh member dan 24 fitur admin terkunci ketat), pemutar musik voice channel, memori jangka panjang terpisah (`memory.md` <-> `data/memory.json`) dengan profil karakter member terikat `user_id`, pembaca/editor dokumen multimodal, serta sistem pembuatan/edit gambar.
 
 ---
 
@@ -15,7 +15,7 @@ Discord Gateway (discord.js v14)
  │     └── src/ai.js                ──> OpenAI-compatible Chat Completions + Tool Calling Loop (maks 8 putaran)
  │           ├── getToolsForUser(isBotAdmin)
  │           │     ├── Member Biasa : 13 Tool Publik (voice, musik, baca/edit file, gambar)
- │           │     └── Bot Admin    : Semua 35 Tool (13 publik + 22 admin/moderasi/memori)
+ │           │     └── Bot Admin    : Semua 37 Tool (13 publik + 24 admin/moderasi/memori)
  │           └── src/tools/discordTools.js
  │                 ├── Aksi Destruktif ──> src/tools/confirmations.js (Tombol ✅ Yes / ❌ No, TTL 60d)
  │                 ├── Memori Khusus   ──> src/utils/memory.js (memory.md <-> data/memory.json)
@@ -38,7 +38,7 @@ Discord Gateway (discord.js v14)
 | `src/config.js` | Validasi variabel wajib `.env`, parsing daftar ID (`BOT_ADMIN_USER_IDS`, `ALLOWED_CHANNEL_IDS`), path `prompt.md`, path `yt-dlp`/`ffmpeg`, serta konfigurasi opsional model/endpoint gambar & durasi cooldown. |
 | `src/ai.js` | Klien OpenAI-compatible, format metadata pengirim/mention/reply/lampiran, payload multimodal (`image_url`), cache riwayat percakapan per channel di RAM (LRU maks 100 channel), loop eksekusi tool, dan short-circuit respons hardcoded cooldown. |
 | `src/ai/images.js` | Pembuat & pengedit gambar via `images.generate` / `images.edit` dengan fallback otomatis ke `chat.completions` multimodal jika gateway memakai endpoint chat untuk output gambar. |
-| `src/tools/discordTools.js` | Definisi 35 schema tool dan eksekutornya, pembagian `PUBLIC_TOOL_NAMES` vs tool admin, hierarki kasta `super_admin` > `discord_admin`, validasi izin & hierarki role Discord, dan guard target moderasi. |
+| `src/tools/discordTools.js` | Definisi 37 schema tool dan eksekutornya, pembagian `PUBLIC_TOOL_NAMES` vs tool admin, hierarki kasta `super_admin` > `discord_admin`, validasi izin & hierarki role Discord, dan guard target moderasi. |
 | `src/tools/confirmations.js` | Penyimpanan sementara (*single-use*, TTL 60 detik) dan builder tombol `✅ Yes` / `❌ No` untuk aksi destruktif. |
 | `src/tools/imageCooldown.js` | Pengelola kunci proses paralel dan cooldown hardcoded **60 detik** per user setelah generate/edit gambar selesai, lengkap dengan pesan stopwatch `<t:UNIX:R>`. |
 | `src/music/player.js` | Mesin pemutar musik per server (`@discordjs/voice` + `yt-dlp` + `ffmpeg` + `opusscript`), validasi anti-SSRF URL, antrean hingga 50 lagu, kontrol pause/resume/skip/stop/volume/loop, tombol kontrol, dan cleanup child process. |
@@ -72,16 +72,16 @@ Dapat digunakan oleh semua member di channel yang diizinkan (`ALLOWED_CHANNEL_ID
   - Kontrol playback hanya diizinkan bagi member yang berada di voice channel yang sama dengan bot.
 
 ### 2. Fitur Admin & Moderasi (`BOT_ADMIN_USER_IDS` & `Administrator` Discord)
-22 tool admin terkunci ketat dan tidak dikirim ke AI untuk member biasa (`is_bot_admin=false`), dengan **hierarki kasta kekuasaan**:
-1. **Super Admin (`BOT_ADMIN_USER_IDS`):** kasta tertinggi, memiliki kuasa penuh terhadap semua member termasuk pemegang izin `Administrator` Discord.
-2. **Administrator Discord (`PermissionFlagsBits.Administrator` / Server Owner):** otomatis mendapat kontrol penuh atas tool admin terhadap member server, namun berada di bawah kasta Super Admin dan **tidak bisa menyentuh/memoderasi akun Super Admin** maupun mengubah/menghapus memori yang dikunci Super Admin.
+24 tool admin terkunci ketat dan tidak dikirim ke AI untuk member biasa (`is_bot_admin=false`), dengan **hierarki kasta kekuasaan**:
+1. **Super Admin (`BOT_ADMIN_USER_IDS`):** kasta tertinggi, memiliki kuasa penuh terhadap semua member termasuk pemegang izin `Administrator` Discord serta akses penuh seluruh data memori.
+2. **Administrator Discord (`PermissionFlagsBits.Administrator` / Server Owner):** otomatis mendapat kontrol penuh atas tool admin terhadap member server, namun berada di bawah kasta Super Admin dan **tidak bisa menyentuh/memoderasi akun Super Admin**, hanya bisa menambah/mengubah/menghapus profil `member` serta memperbarui profil miliknya sendiri (tidak bisa menghapus profil `discord_admin` atau mengubah field `role`).
 
-Daftar 22 tool admin:
+Daftar 24 tool admin:
 - **Informasi:** `get_server_info`, `get_member_info`, `list_roles`, `list_channels`
 - **Role:** `update_member_roles`, `create_role`, `delete_role` *(konfirmasi Yes/No)*
 - **Channel & Voice Admin:** `create_channel`, `edit_channel`, `delete_channel` *(konfirmasi Yes/No)*, `move_member_voice`, `voice_moderate_member`
 - **Identitas & Moderasi:** `set_nickname`, `timeout_member`, `unban_member`, `kick_member` *(konfirmasi Yes/No)*, `ban_member` *(konfirmasi Yes/No)*, `purge_messages` *(konfirmasi Yes/No)*
-- **Memori Khusus Jangka Panjang (`memory.md` <-> `data/memory.json`):** `save_memory`, `list_memories`, `delete_memory`, `clear_memories` *(konfirmasi Yes/No)* — mengikat profil member ke `user_id` sehingga tetap dikenal walau ganti nickname.
+- **Memori Khusus Jangka Panjang (`memory.md` <-> `data/memory.json`):** `save_member_profile`, `delete_member_profile`, `save_memory`, `list_memories`, `delete_memory`, `clear_memories` *(konfirmasi Yes/No)* — mengikat profil karakter member (`user_id`, `role`, `calling_user`, `gender`, `character_user_id`) serta catatan komunitas sehingga tetap akurat walau ganti nickname.
 
 ---
 

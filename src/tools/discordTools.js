@@ -729,9 +729,68 @@ export const discordTools = [
   {
     type: 'function',
     function: {
+      name: 'save_member_profile',
+      description:
+        'Menambahkan atau memperbarui profil member pada bagian Data Character Member di memory.md dan data/memory.json (terikat permanen ke user_id meski member mengganti nickname). Super Admin bebas mengakses semua profil, sedangkan Administrator server hanya boleh menambah atau mengubah profil member biasa dan profil miliknya sendiri tanpa mengubah role.',
+      parameters: {
+        type: 'object',
+        properties: {
+          target_user: {
+            type: 'string',
+            description:
+              'User ID Discord, mention <@id>, atau username atau nama tampilan member. Isi dengan user ID pengirim jika sedang memperbarui profil sendiri.',
+          },
+          calling_user: {
+            type: 'string',
+            description:
+              'Nama panggilan (Nickname) yang harus digunakan Aisyah saat menyapa atau menyebut member ini.',
+          },
+          gender: {
+            type: 'string',
+            description:
+              'Gender member (misalnya Laki laki, Cowo, Perempuan, atau Cewe).',
+          },
+          character_user_id: {
+            type: 'string',
+            description:
+              'Deskripsi siapa member ini, karakter, kebiasaan, atau kepribadiannya agar Aisyah tahu cara meresponsnya.',
+          },
+          role: {
+            type: 'string',
+            enum: ['auto', 'super_admin', 'discord_admin', 'member'],
+            description:
+              'Khusus Super Admin. Isi super_admin, discord_admin, member, atau auto untuk membaca langsung dari server Discord. Administrator server tidak diizinkan mengubah field role.',
+          },
+        },
+        required: ['target_user'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'delete_member_profile',
+      description:
+        'Menghapus profil member dari bagian Data Character Member di memory.md dan data/memory.json. Super Admin dapat menghapus profil discord_admin dan member, sedangkan Administrator server hanya dapat menghapus profil dengan role member.',
+      parameters: {
+        type: 'object',
+        properties: {
+          target_user: {
+            type: 'string',
+            description:
+              'User ID Discord, mention <@id>, atau username atau nama tampilan member yang profilnya akan dihapus.',
+          },
+        },
+        required: ['target_user'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'save_memory',
       description:
-        'Menyimpan atau memperbarui catatan memori jangka panjang Aisyah (terpisah dari system prompt, tersimpan di memory.md & data/memory.json). Wajib isi target_user jika catatan membahas member tertentu agar terikat ke user_id meski member ganti nickname.',
+        'Menyimpan atau memperbarui catatan memori umum jangka panjang Aisyah seperti aturan server, jadwal event, atau fakta komunitas (terpisah dari Data Character Member). Untuk menyimpan atau mengubah profil karakter member (calling_user, gender, character_user_id, role), gunakan save_member_profile.',
       parameters: {
         type: 'object',
         properties: {
@@ -861,6 +920,19 @@ export function getCallerAuthority({ invokerId, invokerMember, guild, botAdminUs
     isDiscordAdmin: false,
     roleLabel: 'member',
   };
+}
+
+/**
+ * Memetakan posisi aktual user di Discord menjadi salah satu dari 3 role resmi:
+ * super_admin (pemilik di BOT_ADMIN_USER_IDS), discord_admin (Administrator/Owner server), atau member.
+ */
+export function resolveMemberRoleFromDiscord({ userId, member, guild, botAdminUserIds }) {
+  return getCallerAuthority({
+    invokerId: userId,
+    invokerMember: member,
+    guild,
+    botAdminUserIds,
+  }).roleLabel;
 }
 
 export function validateSuperAdminProtection({ targetId, invokerIsSuperAdmin, botAdminUserIds }) {
@@ -2781,6 +2853,103 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
       };
     }
 
+    case 'save_member_profile': {
+      const store = context.memoryStore;
+      if (!store) {
+        return { ok: false, error: 'Penyimpanan memori khusus belum dikonfigurasi.' };
+      }
+
+      let targetUserId = null;
+      let targetMember = null;
+      const directId = parseSnowflakeId(args.target_user);
+      if (directId) {
+        targetUserId = directId;
+        targetMember = await guild.members.fetch(directId).catch(() => null);
+      } else {
+        const resolved = await resolveGuildMember(guild, args.target_user);
+        if (resolved.error) return { ok: false, ...resolved };
+        targetMember = resolved.member;
+        targetUserId = resolved.member.id;
+      }
+
+      const actualTargetRole = isBotAdmin(targetUserId, botAdminUserIds)
+        ? 'super_admin'
+        : targetMember
+          ? resolveMemberRoleFromDiscord({
+              userId: targetUserId,
+              member: targetMember,
+              guild,
+              botAdminUserIds,
+            })
+          : null;
+
+      const saved = await store.saveMemberProfile({
+        userId: targetUserId,
+        role: args.role ?? null,
+        callingUser: args.calling_user,
+        gender: args.gender,
+        characterUserId: args.character_user_id,
+        actualTargetRole,
+        invokerId,
+        invokerRole: authority.roleLabel,
+      });
+
+      if (!saved.ok) return saved;
+
+      return {
+        ok: true,
+        action: 'save_member_profile',
+        status: saved.action,
+        profile: saved.profile,
+        discord_display_name: targetMember?.displayName || null,
+      };
+    }
+
+    case 'delete_member_profile': {
+      const store = context.memoryStore;
+      if (!store) {
+        return { ok: false, error: 'Penyimpanan memori khusus belum dikonfigurasi.' };
+      }
+
+      let targetUserId = null;
+      let targetMember = null;
+      const directId = parseSnowflakeId(args.target_user);
+      if (directId) {
+        targetUserId = directId;
+        targetMember = await guild.members.fetch(directId).catch(() => null);
+      } else {
+        const resolved = await resolveGuildMember(guild, args.target_user);
+        if (resolved.error) return { ok: false, ...resolved };
+        targetMember = resolved.member;
+        targetUserId = resolved.member.id;
+      }
+
+      const actualTargetRole = isBotAdmin(targetUserId, botAdminUserIds)
+        ? 'super_admin'
+        : targetMember
+          ? resolveMemberRoleFromDiscord({
+              userId: targetUserId,
+              member: targetMember,
+              guild,
+              botAdminUserIds,
+            })
+          : null;
+
+      const deleted = await store.deleteMemberProfile({
+        userId: targetUserId,
+        actualTargetRole,
+        invokerRole: authority.roleLabel,
+      });
+
+      if (!deleted.ok) return deleted;
+
+      return {
+        ok: true,
+        action: 'delete_member_profile',
+        deleted_profile: deleted.deleted_profile,
+      };
+    }
+
     case 'save_memory': {
       const store = context.memoryStore;
       if (!store) {
@@ -2798,15 +2967,17 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
 
       let linkedUserId = null;
       let linkedUserDisplay = null;
+      let linkedMember = null;
       if (args.target_user) {
         const directId = parseSnowflakeId(args.target_user);
         if (directId) {
           linkedUserId = directId;
-          const fetchedMember = await guild.members.fetch(directId).catch(() => null);
-          linkedUserDisplay = fetchedMember?.displayName || null;
+          linkedMember = await guild.members.fetch(directId).catch(() => null);
+          linkedUserDisplay = linkedMember?.displayName || null;
         } else {
           const resolved = await resolveGuildMember(guild, args.target_user);
           if (resolved.error) return { ok: false, ...resolved };
+          linkedMember = resolved.member;
           linkedUserId = resolved.member.id;
           linkedUserDisplay = resolved.member.displayName;
         }
@@ -2814,8 +2985,22 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
         const inlineMatch = String(args.content || '').match(/<@!?(\d{17,20})>/);
         if (inlineMatch) {
           linkedUserId = inlineMatch[1];
+          linkedMember = await guild.members.fetch(linkedUserId).catch(() => null);
         }
       }
+
+      const actualTargetRole = linkedUserId
+        ? isBotAdmin(linkedUserId, botAdminUserIds)
+          ? 'super_admin'
+          : linkedMember
+            ? resolveMemberRoleFromDiscord({
+                userId: linkedUserId,
+                member: linkedMember,
+                guild,
+                botAdminUserIds,
+              })
+            : null
+        : null;
 
       const invokerName =
         resolvedInvokerMember?.displayName ||
@@ -2828,8 +3013,11 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
         category: args.category || (linkedUserId ? 'member' : 'general'),
         userId: linkedUserId,
         content: args.content,
+        invokerId,
         invokerName,
+        invokerRole: authority.roleLabel,
         isSuperAdmin,
+        actualTargetRole,
       });
 
       if (!saved.ok) return saved;
@@ -2861,14 +3049,19 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
         }
       }
 
-      const list = await store.listMemories({
-        guildId: guild.id,
-        userId: filterUserId,
-        category: args.category || null,
-      });
+      const [memberProfiles, list] = await Promise.all([
+        store.listMemberProfiles({ userId: filterUserId }),
+        store.listMemories({
+          guildId: guild.id,
+          userId: filterUserId,
+          category: args.category || null,
+        }),
+      ]);
 
       return {
         ok: true,
+        total_profiles: memberProfiles.length,
+        member_profiles: memberProfiles,
         total: list.length,
         memories: list.map((item) => ({
           id: item.id,
@@ -2898,6 +3091,7 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
         id: args.memory_id || null,
         query,
         guildId: guild.id,
+        invokerRole: authority.roleLabel,
         isSuperAdmin,
       });
       if (!res.ok) return res;
@@ -2943,6 +3137,7 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
       const res = await store.clearMemories({
         guildId: guild.id,
         scope: 'server',
+        invokerRole: authority.roleLabel,
         isSuperAdmin,
       });
       if (!res.ok) return res;

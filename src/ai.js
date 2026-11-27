@@ -29,8 +29,12 @@ export function getMemoryStore() {
 
 export async function syncMemoryStore() {
   const synced = await memoryStore.sync();
+  const profiles = synced.memberProfiles?.length || 0;
+  const entries = synced.entries?.length || 0;
   return {
-    total: synced.entries.length,
+    total: profiles + entries,
+    profiles,
+    entries,
     mdPath: config.memoryMdFile,
     jsonPath: config.memoryJsonFile,
   };
@@ -93,18 +97,36 @@ function formatUserPrompt({
   mentionedChannels,
   referencedMessage,
   memoryContextText,
+  profilesByUserId = new Map(),
   inputImages,
   inputFiles,
   attachmentWarnings,
   prompt,
 }) {
+  const senderProfile = profilesByUserId.get(String(authorId || '')) || null;
+  const senderCallingLabel = senderProfile?.calling_user
+    ? `${senderProfile.calling_user} (discord_name: ${authorName})`
+    : authorName;
+
   const lines = [
     `[Waktu server saat ini: ${currentTimeText}]`,
-    `[Pengirim: ${authorName} | user_id: ${authorId} | authority_level: ${authorityLevel} | is_bot_admin: ${isBotAdmin}]`,
+    `[Pengirim: ${senderCallingLabel} | user_id: ${authorId} | authority_level: ${authorityLevel} | is_bot_admin: ${isBotAdmin}]`,
   ];
 
+  if (senderProfile) {
+    lines.push(
+      `[Profil Pengirim di Memori: user_id: ${senderProfile.user_id} | role: ${senderProfile.role} | calling_user: ${senderProfile.calling_user || '-'} | gender: ${senderProfile.gender || '-'} | character_user_id: ${senderProfile.character_user_id || '-'}]`
+    );
+  }
+
   if (mentionedUsers?.length > 0) {
-    const mentionList = mentionedUsers.map((u) => `@${u.name} (id:${u.id})`).join(', ');
+    const mentionList = mentionedUsers
+      .map((u) => {
+        const profile = profilesByUserId.get(String(u.id || ''));
+        if (!profile) return `@${u.name} (id:${u.id})`;
+        return `@${u.name} (id:${u.id} | calling_user:${profile.calling_user || u.name} | role:${profile.role} | gender:${profile.gender || '-'} | character_user_id:${profile.character_user_id || '-'})`;
+      })
+      .join(', ');
     lines.push(`[Mention user: ${mentionList}]`);
   }
 
@@ -121,9 +143,16 @@ function formatUserPrompt({
   }
 
   if (referencedMessage) {
-    lines.push(
-      `[Membalas pesan dari ${referencedMessage.authorName} (user_id: ${referencedMessage.authorId}): "${referencedMessage.content}"]`
-    );
+    const refProfile = profilesByUserId.get(String(referencedMessage.authorId || '')) || null;
+    if (refProfile) {
+      lines.push(
+        `[Membalas pesan dari ${refProfile.calling_user || referencedMessage.authorName} (discord_name: ${referencedMessage.authorName} | user_id: ${referencedMessage.authorId} | role: ${refProfile.role} | gender: ${refProfile.gender || '-'} | character_user_id: ${refProfile.character_user_id || '-'}): "${referencedMessage.content}"]`
+      );
+    } else {
+      lines.push(
+        `[Membalas pesan dari ${referencedMessage.authorName} (user_id: ${referencedMessage.authorId}): "${referencedMessage.content}"]`
+      );
+    }
   }
 
   if (memoryContextText) {
@@ -152,16 +181,21 @@ function formatHistorySummary({
   isBotAdmin,
   authorityLevel = isBotAdmin ? 'super_admin' : 'member',
   currentTimeText = formatSystemTime(),
+  profilesByUserId = new Map(),
   referencedMessage,
   inputImages,
   inputFiles,
   prompt,
 }) {
+  const senderProfile = profilesByUserId.get(String(authorId || '')) || null;
+  const senderLabel = senderProfile?.calling_user || authorName;
   const lines = [
-    `[Waktu: ${currentTimeText} | Pengirim: ${authorName} | user_id: ${authorId} | authority_level: ${authorityLevel} | is_bot_admin: ${isBotAdmin}]`,
+    `[Waktu: ${currentTimeText} | Pengirim: ${senderLabel} | user_id: ${authorId} | authority_level: ${authorityLevel} | is_bot_admin: ${isBotAdmin}]`,
   ];
   if (referencedMessage) {
-    lines.push(`[Membalas pesan dari ${referencedMessage.authorName}]`);
+    const refProfile = profilesByUserId.get(String(referencedMessage.authorId || '')) || null;
+    const refLabel = refProfile?.calling_user || referencedMessage.authorName;
+    lines.push(`[Membalas pesan dari ${refLabel} (user_id: ${referencedMessage.authorId})]`);
   }
   if (inputImages?.length > 0) {
     lines.push(`[Mengirim ${inputImages.length} gambar: ${inputImages.map((i) => i.name).join(', ')}]`);
@@ -262,6 +296,7 @@ export async function generateReply({
     mentionedChannels,
     referencedMessage,
     memoryContextText: memoryContext.text,
+    profilesByUserId: memoryContext.profilesByUserId,
     inputImages,
     inputFiles,
     attachmentWarnings,
@@ -434,6 +469,7 @@ export async function generateReply({
     isBotAdmin,
     authorityLevel,
     currentTimeText,
+    profilesByUserId: memoryContext.profilesByUserId,
     referencedMessage,
     inputImages,
     inputFiles,

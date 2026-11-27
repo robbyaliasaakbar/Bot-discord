@@ -7,6 +7,7 @@ import { ChannelType, Collection, PermissionFlagsBits, PermissionsBitField } fro
 import { createPromptLoader } from '../src/utils/prompt.js';
 import {
   createMemoryStore,
+  normalizeMemberRole,
   parseMemoryMarkdown,
   renderMemoryMarkdown,
 } from '../src/utils/memory.js';
@@ -174,8 +175,8 @@ test('validateModerationTarget menolak target bot sendiri, pengirim sendiri, dan
 });
 
 test('getToolsForUser membatasi non-admin hanya pada tool publik (voice, musik, file, gambar) dan menolak tool admin', async () => {
-  assert.equal(discordTools.length, 35);
-  assert.equal(getToolsForUser(true).length, 35);
+  assert.equal(discordTools.length, 37);
+  assert.equal(getToolsForUser(true).length, 37);
   assert.deepEqual(
     getToolsForUser(false).map((t) => t.function.name),
     [
@@ -206,6 +207,8 @@ test('getToolsForUser membatasi non-admin hanya pada tool publik (voice, musik, 
     ['delete_role', { target: 'Member' }],
     ['purge_messages', { count: 5 }],
     ['set_nickname', { target: '123456789012345678', nickname: 'Baru' }],
+    ['save_member_profile', { target_user: '123456789012345678', calling_user: 'Budi' }],
+    ['delete_member_profile', { target_user: '123456789012345678' }],
     ['save_memory', { content: 'fakta rahasia' }],
     ['list_memories', {}],
     ['delete_memory', { query: 'fakta' }],
@@ -1817,10 +1820,306 @@ test('memory.js menyinkronkan memory.md <-> data/memory.json, menjaga proteksi k
     assert.equal(clearConfirmed.skipped_super_admin_locked, 2);
 
     // Pastikan round-trip render -> parse konsisten
-    const parsedBack = parseMemoryMarkdown(renderMemoryMarkdown(updatedJson.entries));
-    assert.equal(parsedBack.length, 3);
+    const parsedBack = parseMemoryMarkdown(
+      renderMemoryMarkdown({ memberProfiles: updatedJson.memberProfiles, entries: updatedJson.entries })
+    );
+    assert.equal(parsedBack.entries.length, 3);
 
     clearAllPendingConfirmations();
+  } finally {
+    await fs.rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('Data Character Member di memory.md <-> data/memory.json memetakan role dan menegakkan hierarki super_admin > discord_admin > member', async () => {
+  assert.equal(normalizeMemberRole('super_admin'), 'super_admin');
+  assert.equal(normalizeMemberRole('Administrator'), 'discord_admin');
+  assert.equal(normalizeMemberRole('discord_admin'), 'discord_admin');
+  assert.equal(normalizeMemberRole('Community Bot'), 'member');
+  assert.equal(normalizeMemberRole('Sepuh Coding'), 'member');
+
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'aisyah-profiles-test-'));
+  const mdPath = path.join(tempDir, 'memory.md');
+  const jsonPath = path.join(tempDir, 'data', 'memory.json');
+
+  try {
+    const superAdminId = '111111111111111111';
+    const discordAdminAId = '222222222222222222';
+    const discordAdminBId = '333333333333333333';
+    const memberAId = '444444444444444444';
+    const memberBId = '555555555555555555';
+    const botAdminUserIds = new Set([superAdminId]);
+
+    const initialMd = [
+      '# Memori Khusus Aisyah',
+      '',
+      '# Data Character Member',
+      '',
+      `1. user_id: ${superAdminId}`,
+      '- Role: super_admin',
+      '- Nickname: Mas Boss',
+      '- Gender: Laki laki',
+      '- Siapa Dia: Pemilik utama yang paling dihormati',
+      '',
+      `2. user_id: ${discordAdminAId}`,
+      '- Role: administrator',
+      '- Nickname: Admin A',
+      '- Gender: Cowo',
+      '- Siapa Dia: Admin aktif frontend',
+      '',
+      `3. user_id: ${discordAdminBId}`,
+      '- Role: discord_admin',
+      '- Nickname: Admin B',
+      '- Gender: Cewe',
+      '- Siapa Dia: Admin malam',
+      '',
+      `4. user_id: ${memberAId}`,
+      '- Role: Community Bot',
+      '- Nickname: Member A',
+      '- Gender: Cowo',
+      '- Siapa Dia: Suka ngulik server',
+      '',
+    ].join('\n');
+    await fs.writeFile(mdPath, initialMd, 'utf8');
+
+    const store = createMemoryStore({ mdPath, jsonPath, maxEntries: 50 });
+
+    const superMemberObj = {
+      id: superAdminId,
+      displayName: 'NamaAcakSuper',
+      user: { username: 'super' },
+      permissions: new PermissionsBitField([]),
+    };
+    const adminAObj = {
+      id: discordAdminAId,
+      displayName: 'AdminADisplay',
+      user: { username: 'admina' },
+      permissions: new PermissionsBitField([PermissionFlagsBits.Administrator]),
+    };
+    const adminBObj = {
+      id: discordAdminBId,
+      displayName: 'AdminBDisplay',
+      user: { username: 'adminb' },
+      permissions: new PermissionsBitField([PermissionFlagsBits.Administrator]),
+    };
+    const memberAObj = {
+      id: memberAId,
+      displayName: 'NickLamaA',
+      user: { username: 'membera' },
+      permissions: new PermissionsBitField([]),
+    };
+    const memberBObj = {
+      id: memberBId,
+      displayName: 'NickMemberB',
+      user: { username: 'memberb' },
+      permissions: new PermissionsBitField([]),
+    };
+
+    const fakeGuild = {
+      id: '900000000000000009',
+      ownerId: '999999999999999999',
+      members: {
+        me: { roles: { highest: { name: 'Aisyah', position: 10 } } },
+        fetch: async (id) => {
+          if (id === superAdminId) return superMemberObj;
+          if (id === discordAdminAId) return adminAObj;
+          if (id === discordAdminBId) return adminBObj;
+          if (id === memberAId) return memberAObj;
+          if (id === memberBId) return memberBObj;
+          throw new Error('not found');
+        },
+      },
+    };
+
+    // 1. Sync awal dari memory.md menormalkan administrator -> discord_admin & Community Bot -> member
+    const synced = await store.sync();
+    assert.equal(synced.memberProfiles.length, 4);
+    assert.equal(synced.memberProfiles[0].calling_user, 'Mas Boss');
+    assert.equal(synced.memberProfiles[1].role, 'discord_admin');
+    assert.equal(synced.memberProfiles[3].role, 'member');
+
+    // 2. Meski member mengganti nickname Discord, getMemoryContext tetap mengenali user_id & calling_user
+    memberAObj.displayName = 'NickBaruSekali';
+    const ctx = await store.getMemoryContext({
+      guildId: fakeGuild.id,
+      relatedUserIds: [memberAId],
+    });
+    assert.equal(ctx.profileCount, 4);
+    assert.equal(ctx.profilesByUserId.get(memberAId).calling_user, 'Member A');
+    assert.match(ctx.text, /calling_user:Member A/);
+    assert.match(ctx.text, /character_user_id:Suka ngulik server/);
+
+    // 3. Member biasa ditolak total pada seluruh operasi memori
+    const memberDenied = await executeDiscordTool(
+      'save_member_profile',
+      { target_user: memberAId, calling_user: 'Hacker' },
+      {
+        guild: fakeGuild,
+        invokerId: memberAId,
+        invokerMember: memberAObj,
+        botAdminUserIds,
+        memoryStore: store,
+      }
+    );
+    assert.equal(memberDenied.ok, false);
+    assert.match(memberDenied.error, /Akses ditolak/);
+
+    // 4. discord_admin A bisa menambah & mengubah profil member B
+    const adminAddMemberB = await executeDiscordTool(
+      'save_member_profile',
+      {
+        target_user: `<@${memberBId}>`,
+        calling_user: 'Rani',
+        gender: 'Perempuan',
+        character_user_id: 'Desainer UI',
+      },
+      {
+        guild: fakeGuild,
+        invokerId: discordAdminAId,
+        invokerMember: adminAObj,
+        botAdminUserIds,
+        memoryStore: store,
+      }
+    );
+    assert.equal(adminAddMemberB.ok, true);
+    assert.equal(adminAddMemberB.profile.role, 'member');
+    assert.equal(adminAddMemberB.profile.calling_user, 'Rani');
+
+    // 5. discord_admin A bisa memperbarui profil miliknya sendiri (tanpa boleh ubah role)
+    const adminEditSelfOk = await executeDiscordTool(
+      'save_member_profile',
+      {
+        target_user: discordAdminAId,
+        calling_user: 'Keimal Baru',
+        character_user_id: 'Sudah lulus kuliah',
+      },
+      {
+        guild: fakeGuild,
+        invokerId: discordAdminAId,
+        invokerMember: adminAObj,
+        botAdminUserIds,
+        memoryStore: store,
+      }
+    );
+    assert.equal(adminEditSelfOk.ok, true);
+    assert.equal(adminEditSelfOk.profile.calling_user, 'Keimal Baru');
+    assert.equal(adminEditSelfOk.profile.role, 'discord_admin');
+
+    const adminEscalateRoleBlocked = await executeDiscordTool(
+      'save_member_profile',
+      { target_user: discordAdminAId, role: 'super_admin' },
+      {
+        guild: fakeGuild,
+        invokerId: discordAdminAId,
+        invokerMember: adminAObj,
+        botAdminUserIds,
+        memoryStore: store,
+      }
+    );
+    assert.equal(adminEscalateRoleBlocked.ok, false);
+    assert.match(adminEscalateRoleBlocked.error, /role/i);
+
+    // 6. discord_admin A tidak bisa menyentuh profil super_admin maupun discord_admin B
+    const adminEditSuperBlocked = await executeDiscordTool(
+      'save_member_profile',
+      { target_user: superAdminId, calling_user: 'Bukan Boss' },
+      {
+        guild: fakeGuild,
+        invokerId: discordAdminAId,
+        invokerMember: adminAObj,
+        botAdminUserIds,
+        memoryStore: store,
+      }
+    );
+    assert.equal(adminEditSuperBlocked.ok, false);
+
+    const adminEditOtherAdminBlocked = await executeDiscordTool(
+      'save_member_profile',
+      { target_user: discordAdminBId, calling_user: 'Diganti' },
+      {
+        guild: fakeGuild,
+        invokerId: discordAdminAId,
+        invokerMember: adminAObj,
+        botAdminUserIds,
+        memoryStore: store,
+      }
+    );
+    assert.equal(adminEditOtherAdminBlocked.ok, false);
+
+    // 7. discord_admin A hanya boleh hapus profil member, dilarang hapus profil discord_admin (baik sendiri maupun orang lain)
+    const adminDeleteSelfBlocked = await executeDiscordTool(
+      'delete_member_profile',
+      { target_user: discordAdminAId },
+      {
+        guild: fakeGuild,
+        invokerId: discordAdminAId,
+        invokerMember: adminAObj,
+        botAdminUserIds,
+        memoryStore: store,
+      }
+    );
+    assert.equal(adminDeleteSelfBlocked.ok, false);
+
+    const adminDeleteOtherAdminBlocked = await executeDiscordTool(
+      'delete_member_profile',
+      { target_user: discordAdminBId },
+      {
+        guild: fakeGuild,
+        invokerId: discordAdminAId,
+        invokerMember: adminAObj,
+        botAdminUserIds,
+        memoryStore: store,
+      }
+    );
+    assert.equal(adminDeleteOtherAdminBlocked.ok, false);
+
+    const adminDeleteMemberOk = await executeDiscordTool(
+      'delete_member_profile',
+      { target_user: memberBId },
+      {
+        guild: fakeGuild,
+        invokerId: discordAdminAId,
+        invokerMember: adminAObj,
+        botAdminUserIds,
+        memoryStore: store,
+      }
+    );
+    assert.equal(adminDeleteMemberOk.ok, true);
+    assert.equal(adminDeleteMemberOk.deleted_profile.user_id, memberBId);
+
+    // 8. super_admin bebas menghapus profil discord_admin maupun member dan menyinkronkan ulang ke memory.md
+    const superDeleteAdminB = await executeDiscordTool(
+      'delete_member_profile',
+      { target_user: discordAdminBId },
+      {
+        guild: fakeGuild,
+        invokerId: superAdminId,
+        invokerMember: superMemberObj,
+        botAdminUserIds,
+        memoryStore: store,
+      }
+    );
+    assert.equal(superDeleteAdminB.ok, true);
+    assert.equal(superDeleteAdminB.deleted_profile.user_id, discordAdminBId);
+
+    const listAll = await executeDiscordTool(
+      'list_memories',
+      {},
+      {
+        guild: fakeGuild,
+        invokerId: superAdminId,
+        invokerMember: superMemberObj,
+        botAdminUserIds,
+        memoryStore: store,
+      }
+    );
+    assert.equal(listAll.ok, true);
+    assert.equal(listAll.total_profiles, 3);
+
+    const updatedMd = await fs.readFile(mdPath, 'utf8');
+    assert.match(updatedMd, /# Data Character Member/);
+    assert.match(updatedMd, /Keimal Baru/);
+    assert.equal(updatedMd.includes(discordAdminBId), false);
   } finally {
     await fs.rm(tempDir, { recursive: true, force: true });
   }

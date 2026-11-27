@@ -6,6 +6,16 @@ Seluruh catatan perubahan penting pada proyek **Aisyah Discord AI Chatbot** dido
 
 ## [2026-11-28]
 
+### v1.10.0 — Profil Karakter Member Terstruktur (`# Data Character Member`) dan Hierarki Memori Berbasis Role
+**Tanggal:** 28 November 2026
+- **Added (`src/utils/memory.js`, `memory.example.md`):**
+  - Menambahkan dukungan bagian `# Data Character Member` di `memory.md` yang disinkronkan dua arah dengan array `memberProfiles` pada `data/memory.json` berisi field terstruktur `user_id`, `role`, `calling_user`, `gender`, dan `character_user_id`.
+  - Menambahkan fungsi `normalizeMemberRole()` yang memetakan role ke tiga kategori resmi (`super_admin`, `discord_admin`, serta mengubah `Community Bot` maupun seluruh role lain menjadi `member`).
+- **Added (`src/tools/discordTools.js`, `src/ai.js`, `src/index.js`):**
+  - Menambahkan tool admin `save_member_profile` dan `delete_member_profile` (total kini 37 tool: 13 publik dan 24 admin) serta memperbarui `list_memories` agar menampilkan profil member dan catatan umum.
+  - Menerapkan hierarki kontrol memori yang ketat: `super_admin` bebas mengakses, mengedit, dan menghapus semua data termasuk profil `discord_admin` dan `member`; `discord_admin` hanya boleh menambah, mengubah, dan menghapus profil `member` serta memperbarui profil `discord_admin` miliknya sendiri (tidak bisa menghapus profil `discord_admin`, mengubah `role`, atau menyentuh data `super_admin`/admin lain); `member` diblokir total dari seluruh operasi memori.
+  - Menginjeksikan `calling_user`, `role`, `gender`, dan `character_user_id` langsung pada metadata pengirim, pesan yang dibalas, dan daftar member yang dimention di `src/ai.js` sehingga Aisyah tetap memanggil dan mengenali member secara konsisten meski nickname Discord berubah.
+
 ### v1.9.2 — Penyelarasan Copywriting Elegan Tanpa Emoji dan Tanpa Kata Bot atau AI
 **Tanggal:** 28 November 2026
 - **Changed (`src/index.js`, `src/ai.js`, `src/utils/discord.js`, `src/utils/prompt.js`, `src/config.js`, `src/tools/confirmations.js`):**

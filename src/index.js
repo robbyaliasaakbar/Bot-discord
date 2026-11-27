@@ -165,7 +165,7 @@ client.once(Events.ClientReady, async (readyClient) => {
   });
   if (memStatus) {
     console.log(
-      `[Memory] Memori khusus siap (${memStatus.total} catatan tersinkron: memory.md -> data/memory.json).`
+      `[Memory] Memori khusus siap (${memStatus.profiles} profil member, ${memStatus.entries} catatan umum tersinkron: memory.md -> data/memory.json).`
     );
   }
 
