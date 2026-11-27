@@ -458,7 +458,7 @@ function getOrCreateGuildState(guild, { voiceDeps = defaultVoiceDeps, streamFact
       if (state.textChannel) {
         await state.textChannel
           .send({
-            content: `⚠️ Gagal memutar **${finishedTrack.title}**${errMessage ? `: ${errMessage}` : '.'}`,
+            content: `⚠️ Aduh, lagu **${finishedTrack.title}** gagal aku puter nih${errMessage ? `: ${errMessage}` : '.'}`,
             allowedMentions: { parse: [] },
           })
           .catch(() => {});
@@ -475,7 +475,7 @@ function getOrCreateGuildState(guild, { voiceDeps = defaultVoiceDeps, streamFact
     if (nextTrack && state.textChannel) {
       await state.textChannel
         .send({
-          content: `🎵 **Sekarang diputar:** **${nextTrack.title}** (${nextTrack.durationText}) — diminta oleh ${nextTrack.requestedByName}`,
+          content: `🎵 **Lanjut muter:** **${nextTrack.title}** (${nextTrack.durationText}) — request-nya **${nextTrack.requestedByName}** ✨`,
           components: [buildMusicControlRow(guild.id)],
           allowedMentions: { parse: [] },
         })
@@ -483,7 +483,7 @@ function getOrCreateGuildState(guild, { voiceDeps = defaultVoiceDeps, streamFact
     } else if (!nextTrack && started && state.textChannel) {
       await state.textChannel
         .send({
-          content: '🎵 Antrean musik sudah selesai diputar semua.',
+          content: '🎵 Semua lagu di antrean udah kelar aku puterin ya, tinggal nambahin lagi kalau belum puas~ 🥂',
           allowedMentions: { parse: [] },
         })
         .catch(() => {});
@@ -501,7 +501,7 @@ function getOrCreateGuildState(guild, { voiceDeps = defaultVoiceDeps, streamFact
     if (state.textChannel && failedTrack) {
       await state.textChannel
         .send({
-          content: `⚠️ Error saat memutar **${failedTrack.title}**: ${err?.message || 'error tidak diketahui'}`,
+          content: `⚠️ Lagu **${failedTrack.title}** lagi rewel nih pas diputer: ${err?.message || 'ada gangguan teknis'}`,
           allowedMentions: { parse: [] },
         })
         .catch(() => {});
@@ -511,7 +511,7 @@ function getOrCreateGuildState(guild, { voiceDeps = defaultVoiceDeps, streamFact
     if (nextTrack && state.textChannel) {
       await state.textChannel
         .send({
-          content: `🎵 **Lanjut ke:** **${nextTrack.title}** (${nextTrack.durationText})`,
+          content: `🎵 **Lanjut ke:** **${nextTrack.title}** (${nextTrack.durationText}) ✨`,
           components: [buildMusicControlRow(guild.id)],
           allowedMentions: { parse: [] },
         })
@@ -571,7 +571,7 @@ export async function connectBotToVoice({
   ) {
     return {
       ok: false,
-      error: `Bot belum punya izin View Channel, Connect, atau Speak di voice channel #${targetChannel.name}.`,
+      error: `Aisyah belum dikasih izin View Channel, Connect, atau Speak di voice channel #${targetChannel.name} nih.`,
     };
   }
 
@@ -584,7 +584,7 @@ export async function connectBotToVoice({
   ) {
     return {
       ok: false,
-      error: `Voice channel #${targetChannel.name} sudah penuh (${targetChannel.userLimit} orang).`,
+      error: `Voice channel #${targetChannel.name} lagi penuh (${targetChannel.userLimit} orang), nggak muat buat Aisyah masuk~`,
     };
   }
 
@@ -633,7 +633,7 @@ export async function connectBotToVoice({
     }
     return {
       ok: false,
-      error: `Gagal terhubung ke voice channel #${targetChannel.name} (koneksi voice timeout).`,
+      error: `Gagal masuk ke voice channel #${targetChannel.name} nih (koneksi voice-nya timeout).`,
     };
   }
 
@@ -653,7 +653,7 @@ export async function checkVoiceControlPermission({
   const botChannelId = botVoice?.channelId || existing?.joinConfig?.channelId || null;
 
   if (!botChannelId && !state?.current) {
-    return { ok: false, error: 'Tidak ada musik yang sedang diputar di server ini.' };
+    return { ok: false, error: 'Lagi nggak ada lagu yang aku puter di server ini kok.' };
   }
 
   if (isAdmin) {
@@ -662,7 +662,7 @@ export async function checkVoiceControlPermission({
 
   const invokerMember = await guild.members.fetch(invokerId).catch(() => null);
   if (!invokerMember) {
-    return { ok: false, error: 'Gagal memverifikasi data member kamu di server ini.' };
+    return { ok: false, error: 'Aku nggak nemu data kamu di server ini deh.' };
   }
 
   const invokerVoice = await invokerMember.voice.fetch(true).catch(() => invokerMember.voice);
@@ -671,8 +671,8 @@ export async function checkVoiceControlPermission({
     return {
       ok: false,
       error: botChannelName
-        ? `Masuk ke voice channel #${botChannelName} dulu ya untuk mengontrol musik.`
-        : 'Masuk ke voice channel yang sama dengan bot dulu ya untuk mengontrol musik.',
+        ? `Sini masuk ke voice channel #${botChannelName} dulu dong kalau mau ngatur musiknya~`
+        : 'Masuk ke voice channel yang sama kayak Aisyah dulu ya kalau mau ngatur musiknya~',
     };
   }
 
@@ -732,10 +732,10 @@ export async function playMusicInGuild({
           botVoice?.channel ||
           (await guild.channels.fetch(currentBotChannelId).catch(() => null));
       } else {
-        const botChannelName = botVoice?.channel?.name || 'voice channel bot';
+        const botChannelName = botVoice?.channel?.name || 'voice channel Aisyah';
         return {
           ok: false,
-          error: `Aku lagi muter musik di #${botChannelName}. Masuk ke channel itu dulu ya biar bisa ikut request!`,
+          error: `Aku lagi muter musik di #${botChannelName} nih. Sini join ke channel itu dulu biar bisa ikut request!`,
         };
       }
     } else if (isAdmin) {
@@ -745,14 +745,14 @@ export async function playMusicInGuild({
     } else {
       return {
         ok: false,
-        error: 'Masuk ke voice channel dulu ya sebelum request lagu.',
+        error: 'Masuk ke voice channel dulu dong sebelum request lagu~',
       };
     }
   } else {
     if (!invokerVoice?.channelId) {
       return {
         ok: false,
-        error: 'Masuk ke voice channel dulu ya, nanti aku nyusul sekalian putar lagunya!',
+        error: 'Masuk ke voice channel dulu dong manis, nanti aku nyusul sekalian puterin lagunya! 😘',
       };
     }
     targetVoiceChannel =
@@ -760,7 +760,7 @@ export async function playMusicInGuild({
   }
 
   if (!targetVoiceChannel) {
-    return { ok: false, error: 'Voice channel tujuan tidak ditemukan.' };
+    return { ok: false, error: 'Voice channel tujuannya nggak ketemu nih.' };
   }
 
   if (!isAdmin) {
@@ -772,7 +772,7 @@ export async function playMusicInGuild({
     ) {
       return {
         ok: false,
-        error: `Kamu tidak punya izin akses atau Connect ke voice channel #${targetVoiceChannel.name}.`,
+        error: `Kamu nggak punya izin akses atau Connect ke voice channel #${targetVoiceChannel.name} nih.`,
       };
     }
   }
@@ -780,7 +780,7 @@ export async function playMusicInGuild({
   if (state.queue.length >= MAX_QUEUE_SIZE) {
     return {
       ok: false,
-      error: `Antrean musik sudah penuh (maksimal ${MAX_QUEUE_SIZE} lagu).`,
+      error: `Antrean lagunya udah penuh banget nih (maksimal ${MAX_QUEUE_SIZE} lagu).`,
     };
   }
 
@@ -854,10 +854,10 @@ export async function playMusicInGuild({
 export function pauseMusicInGuild(guildId) {
   const state = guildMusicStates.get(guildId);
   if (!state?.current) {
-    return { ok: false, error: 'Tidak ada lagu yang sedang diputar.' };
+    return { ok: false, error: 'Lagi nggak ada lagu yang aku puter kok.' };
   }
   if (state.paused) {
-    return { ok: false, error: `Lagu **${state.current.title}** memang sudah dalam keadaan pause.` };
+    return { ok: false, error: `Lagu **${state.current.title}** emang udah lagi di-pause dari tadi~` };
   }
   state.player.pause(true);
   state.paused = true;
@@ -871,10 +871,10 @@ export function pauseMusicInGuild(guildId) {
 export function resumeMusicInGuild(guildId) {
   const state = guildMusicStates.get(guildId);
   if (!state?.current) {
-    return { ok: false, error: 'Tidak ada lagu yang sedang di-pause.' };
+    return { ok: false, error: 'Lagi nggak ada lagu yang di-pause kok.' };
   }
   if (!state.paused) {
-    return { ok: false, error: `Lagu **${state.current.title}** sedang diputar (tidak di-pause).` };
+    return { ok: false, error: `Lagu **${state.current.title}** lagi jalan terus kok, nggak di-pause~` };
   }
   state.player.unpause();
   state.paused = false;
@@ -888,7 +888,7 @@ export function resumeMusicInGuild(guildId) {
 export function skipMusicInGuild(guildId) {
   const state = guildMusicStates.get(guildId);
   if (!state?.current) {
-    return { ok: false, error: 'Tidak ada lagu yang sedang diputar untuk di-skip.' };
+    return { ok: false, error: 'Lagi nggak ada lagu yang diputer buat di-skip nih.' };
   }
 
   const skipped = state.current;
@@ -941,11 +941,11 @@ export function stopMusicPlayback(guildId) {
 export function setMusicVolumeInGuild(guildId, volume) {
   const vol = Number(volume);
   if (!Number.isInteger(vol) || vol < 0 || vol > 150) {
-    return { ok: false, error: 'Volume harus bilangan bulat antara 0 sampai 150.' };
+    return { ok: false, error: 'Volume harus angka bulat antara 0 sampai 150 ya.' };
   }
   const state = guildMusicStates.get(guildId);
   if (!state) {
-    return { ok: false, error: 'Belum ada sesi musik aktif di server ini.' };
+    return { ok: false, error: 'Belum ada sesi musik yang aktif nih di server ini.' };
   }
 
   state.volume = vol;
@@ -962,11 +962,11 @@ export function setMusicVolumeInGuild(guildId, volume) {
 export function setMusicLoopInGuild(guildId, mode) {
   const normalized = String(mode || '').trim().toLowerCase();
   if (!['off', 'track', 'queue'].includes(normalized)) {
-    return { ok: false, error: 'Mode loop harus salah satu dari: off, track, atau queue.' };
+    return { ok: false, error: 'Mode loop harus pilih salah satu ya: off, track, atau queue.' };
   }
   const state = guildMusicStates.get(guildId);
   if (!state || (!state.current && state.queue.length === 0)) {
-    return { ok: false, error: 'Tidak ada musik yang sedang diputar atau diantrekan.' };
+    return { ok: false, error: 'Lagi nggak ada musik yang diputer atau diantrekan nih.' };
   }
   state.loopMode = normalized;
   return {
@@ -980,7 +980,7 @@ export function setMusicLoopInGuild(guildId, mode) {
 export function cycleMusicLoopInGuild(guildId) {
   const state = guildMusicStates.get(guildId);
   if (!state || (!state.current && state.queue.length === 0)) {
-    return { ok: false, error: 'Tidak ada musik yang sedang diputar.' };
+    return { ok: false, error: 'Lagi nggak ada lagu yang diputer nih.' };
   }
   const order = ['off', 'track', 'queue'];
   const next = order[(order.indexOf(state.loopMode) + 1) % order.length];
@@ -1032,21 +1032,21 @@ export function getMusicQueueState(guildId) {
 
 export function formatQueueText(queueState) {
   if (!queueState.current && queueState.queue.length === 0) {
-    return '📜 Antrean musik masih kosong.';
+    return '📜 Antrean lagunya masih kosong nih, request dong~ 🎶';
   }
 
   const lines = [];
   if (queueState.current) {
     const statusIcon = queueState.paused ? '⏸️' : '🎵';
     lines.push(
-      `${statusIcon} **Sedang diputar:** **${queueState.current.title}** (${queueState.current.duration}) — *${queueState.current.requested_by}*`
+      `${statusIcon} **Lagi aku puterin:** **${queueState.current.title}** (${queueState.current.duration}) — request *${queueState.current.requested_by}*`
     );
   }
   lines.push(`🔊 Volume: **${queueState.volume}%** | 🔁 Loop: **${queueState.loop_mode}**`);
 
   if (queueState.queue.length > 0) {
     lines.push('');
-    lines.push('**Antrean berikutnya:**');
+    lines.push('**Antrean selanjutnya:**');
     for (const item of queueState.queue) {
       lines.push(`${item.position}. **${item.title}** (${item.duration}) — *${item.requested_by}*`);
     }
@@ -1054,7 +1054,7 @@ export function formatQueueText(queueState) {
       lines.push(`...dan ${queueState.total_queued - queueState.queue.length} lagu lainnya.`);
     }
   } else {
-    lines.push('Antrean berikutnya kosong.');
+    lines.push('Antrean berikutnya masih kosong nih.');
   }
 
   return lines.join('\n');

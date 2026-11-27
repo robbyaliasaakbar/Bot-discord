@@ -330,7 +330,7 @@ export function createMemoryStore({ mdPath, jsonPath, maxEntries = 100 }) {
           return {
             ok: false,
             error:
-              'Akses ditolak: catatan memori ini dibuat/dikunci oleh Super Admin dan tidak dapat diubah oleh Administrator server.',
+              'Akses ditolak: catatan ini dikunci sama Super Admin kesayanganku, jadi Administrator biasa nggak boleh ngubah ya~ 💋',
           };
         }
 
@@ -427,7 +427,7 @@ export function createMemoryStore({ mdPath, jsonPath, maxEntries = 100 }) {
         return {
           ok: false,
           error:
-            'Akses ditolak: catatan memori ini dibuat/dikunci oleh Super Admin dan tidak dapat dihapus oleh Administrator server.',
+            'Akses ditolak: catatan ini dikunci sama Super Admin kesayanganku, jadi Administrator biasa nggak boleh hapus ya~ 💋',
         };
       }
 
@@ -441,7 +441,8 @@ export function createMemoryStore({ mdPath, jsonPath, maxEntries = 100 }) {
     if (scope === 'all' && !isSuperAdmin) {
       return {
         ok: false,
-        error: 'Hanya Super Admin yang boleh menghapus seluruh memori global/semua server.',
+        error:
+          'Akses ditolak: cuma Super Admin aja yang boleh hapus seluruh ingatan global/semua server ya~ 💋',
       };
     }
 
@@ -472,8 +473,8 @@ export function createMemoryStore({ mdPath, jsonPath, maxEntries = 100 }) {
           ok: false,
           error:
             skippedLocked > 0
-              ? 'Tidak ada catatan memori yang bisa dihapus (catatan Super Admin dilindungi).'
-              : 'Tidak ada catatan memori di server ini untuk dihapus.',
+              ? 'Nggak ada catatan yang bisa aku hapus nih (catatan Super Admin tetap aku jaga aman).'
+              : 'Ingatanku di server ini emang masih kosong kok.',
         };
       }
 

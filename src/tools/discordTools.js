@@ -54,7 +54,7 @@ export const discordTools = [
     function: {
       name: 'get_server_info',
       description:
-        'Mengambil informasi server Discord saat ini (nama server, jumlah member, role tertinggi bot, dan izin yang dimiliki bot).',
+        'Mengambil informasi server Discord saat ini (nama server, jumlah member, role tertinggi Aisyah, dan izin yang dimiliki Aisyah).',
       parameters: {
         type: 'object',
         properties: {},
@@ -84,7 +84,7 @@ export const discordTools = [
     function: {
       name: 'list_roles',
       description:
-        'Mengambil daftar semua role yang ada di server Discord beserta ID, posisi hierarki, dan apakah bot bisa mengelolanya.',
+        'Mengambil daftar semua role yang ada di server Discord beserta ID, posisi hierarki, dan apakah Aisyah bisa mengelolanya.',
       parameters: {
         type: 'object',
         properties: {},
@@ -201,7 +201,7 @@ export const discordTools = [
     function: {
       name: 'join_voice_channel',
       description:
-        'Memasukkan bot sendiri ke dalam voice/stage channel. Jika parameter channel dikosongkan atau user berkata "masuk sini"/"voice sini", otomatis masuk ke voice channel tempat user pengirim sedang berada.',
+        'Memasukkan Aisyah ke dalam voice/stage channel. Jika parameter channel dikosongkan atau user berkata "masuk sini"/"voice sini", otomatis masuk ke voice channel tempat pengirim sedang berada.',
       parameters: {
         type: 'object',
         properties: {
@@ -212,11 +212,11 @@ export const discordTools = [
           },
           self_deaf: {
             type: 'boolean',
-            description: 'Opsional: apakah bot self-deafen saat masuk voice (default true).',
+            description: 'Opsional: apakah Aisyah self-deafen saat masuk voice (default true).',
           },
           self_mute: {
             type: 'boolean',
-            description: 'Opsional: apakah bot self-mute saat masuk voice (default false).',
+            description: 'Opsional: apakah Aisyah self-mute saat masuk voice (default false).',
           },
         },
       },
@@ -227,7 +227,7 @@ export const discordTools = [
     function: {
       name: 'leave_voice_channel',
       description:
-        'Mengeluarkan bot sendiri dari voice atau stage channel yang sedang dimasukinya di server ini.',
+        'Mengeluarkan Aisyah dari voice atau stage channel yang sedang dimasukinya di server ini.',
       parameters: {
         type: 'object',
         properties: {},
@@ -299,7 +299,7 @@ export const discordTools = [
         properties: {
           leave_voice: {
             type: 'boolean',
-            description: 'Opsional: true jika sekaligus mengeluarkan bot dari voice channel (default false).',
+            description: 'Opsional: true jika sekaligus mengeluarkan Aisyah dari voice channel (default false).',
           },
         },
       },
@@ -385,7 +385,7 @@ export const discordTools = [
     function: {
       name: 'generate_image',
       description:
-        'Membuat gambar baru menggunakan AI berdasarkan deskripsi/prompt teks lalu mengirimkannya ke Discord (terkena jeda cooldown 1 menit per user setelah selesai).',
+        'Membuat gambar baru berdasarkan deskripsi/prompt teks lalu mengirimkannya ke Discord (terkena jeda cooldown 1 menit per user setelah selesai).',
       parameters: {
         type: 'object',
         properties: {
@@ -865,7 +865,7 @@ export function getCallerAuthority({ invokerId, invokerMember, guild, botAdminUs
 
 export function validateSuperAdminProtection({ targetId, invokerIsSuperAdmin, botAdminUserIds }) {
   if (!invokerIsSuperAdmin && isBotAdmin(targetId, botAdminUserIds)) {
-    return 'Akses ditolak: Pemilik bot (Super Admin) berada di kasta tertinggi dan tidak dapat dikenai aksi apa pun melalui Aisyah oleh Administrator server.';
+    return 'Akses ditolak: Enak aja~ Super Admin (bos kesayanganku) itu kasta tertinggi dan kebal dari perintah siapa pun, termasuk Administrator server sekalipun! 💋';
   }
   return null;
 }
@@ -919,10 +919,10 @@ export function validateModerationTarget({
     return 'Target user ID tidak valid.';
   }
   if (targetId === botUserId) {
-    return 'Aku tidak bisa menjalankan aksi moderasi terhadap diriku sendiri.';
+    return 'Ih, masa aku disuruh ngehukum diri sendiri sih? Nggak mau ah~ 💅';
   }
   if (targetId === invokerId) {
-    return 'Aksi dibatalkan karena targetnya adalah akun kamu sendiri.';
+    return 'Lah, masa kamu nyuruh nindak akun kamu sendiri sih? Ada-ada aja deh~';
   }
   const superAdminError = validateSuperAdminProtection({
     targetId,
@@ -933,7 +933,7 @@ export function validateModerationTarget({
     return superAdminError;
   }
   if (guildOwnerId && targetId === guildOwnerId) {
-    return 'Aksi tidak bisa dilakukan terhadap Owner server.';
+    return 'Waduh, kalau Owner server mah aku nggak bisa apa-apain ya~';
   }
   return null;
 }
@@ -1190,7 +1190,7 @@ function queueConfirmation({ toolName, confirmedArgs, summary, context }) {
     confirmation_id: entry.id,
     summary,
     instruction:
-      'Konfirmasi Yes/No dengan tombol interaktif akan dikirim otomatis ke user. Jangan mengaku aksi sudah selesai; cukup jelaskan aksinya secara singkat dan minta user klik tombol Yes atau No.',
+      'Tombol konfirmasi Yes/No akan muncul otomatis di bawah balasanmu. Jangan mengaku aksi sudah selesai; jelaskan rencananya singkat pakai gaya Aisyah yang centil dan minta pengirim klik tombol Yes atau No.',
   };
 }
 
@@ -1229,17 +1229,17 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
   const isSuperAdmin = authority.isSuperAdmin;
   const adminAllowed = authority.isAuthorizedAdmin;
 
-  // Pengaman utama: fail-closed untuk semua tool admin/moderasi; hanya pemilik bot & Discord Administrator yang diizinkan
+  // Pengaman utama: fail-closed untuk semua tool admin/moderasi; hanya Super Admin & Discord Administrator yang diizinkan
   if (!adminAllowed && !PUBLIC_TOOL_NAMES.has(toolName)) {
     return {
       ok: false,
       error:
-        'Akses ditolak: hanya pemilik bot (BOT_ADMIN_USER_IDS) atau Administrator server Discord yang boleh menjalankan aksi ini.',
+        'Akses ditolak: Ih, main nyuruh-nyuruh aja~ 😘 Aisyah cuma mau nurut perintah dari Super Admin atau Administrator server doang ya, bukan member biasa 💋',
     };
   }
 
   if (!guild) {
-    return { ok: false, error: 'Aksi ini hanya bisa dijalankan di dalam server Discord.' };
+    return { ok: false, error: 'Perintah ini cuma bisa aku jalanin di dalam server Discord ya~' };
   }
 
   const botMember = await getBotMember(guild);
@@ -1362,7 +1362,7 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
 
     case 'update_member_roles': {
       if (!botMember.permissions.has(PermissionFlagsBits.ManageRoles)) {
-        return { ok: false, error: 'Bot belum punya izin Manage Roles di server ini.' };
+        return { ok: false, error: 'Aisyah belum dikasih izin Manage Roles di server ini nih.' };
       }
 
       const addInputs = normalizeStringArray(args.add_roles);
@@ -1370,7 +1370,7 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
       if (addInputs.length === 0 && removeInputs.length === 0) {
         return {
           ok: false,
-          error: 'Sebutkan minimal satu role di add_roles atau remove_roles.',
+          error: 'Sebutin minimal satu role di add_roles atau remove_roles dong.',
         };
       }
 
@@ -1401,18 +1401,18 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
 
       for (const role of [...resolvedAdd, ...resolvedRemove]) {
         if (role.id === guild.id) {
-          return { ok: false, error: 'Role @everyone tidak bisa diubah.' };
+          return { ok: false, error: 'Role @everyone nggak bisa diubah ya.' };
         }
         if (role.managed) {
           return {
             ok: false,
-            error: `Role "${role.name}" dikelola otomatis oleh integrasi/bot Discord sehingga tidak bisa diubah manual.`,
+            error: `Role "${role.name}" dikelola otomatis sama integrasi Discord, jadi nggak bisa aku ubah manual.`,
           };
         }
         if (!role.editable) {
           return {
             ok: false,
-            error: `Tidak bisa mengelola role "${role.name}" karena posisi role-nya di Server Settings -> Roles berada di atas atau sejajar dengan role tertinggi bot (${botMember.roles.highest?.name || 'bot'}).`,
+            error: `Nggak bisa ngelola role "${role.name}" karena posisi role-nya di Server Settings -> Roles berada di atas atau sejajar sama role tertinggi Aisyah (${botMember.roles.highest?.name || 'Aisyah'}).`,
           };
         }
       }
@@ -1422,11 +1422,11 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
       if (conflict) {
         return {
           ok: false,
-          error: `Role "${conflict.name}" ada di add_roles dan remove_roles sekaligus.`,
+          error: `Role "${conflict.name}" ada di add_roles sekaligus remove_roles tuh.`,
         };
       }
 
-      const reason = String(args.reason || `Diminta oleh admin bot (${invokerId})`).slice(0, 450);
+      const reason = String(args.reason || `Diminta oleh ${authority.roleLabel} (${invokerId}) lewat Aisyah`).slice(0, 450);
 
       const toRemove = resolvedRemove.filter((role) => member.roles.cache.has(role.id));
       const notPresent = resolvedRemove.filter((role) => !member.roles.cache.has(role.id));
@@ -1461,18 +1461,18 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
 
     case 'create_role': {
       if (!botMember.permissions.has(PermissionFlagsBits.ManageRoles)) {
-        return { ok: false, error: 'Bot belum punya izin Manage Roles di server ini.' };
+        return { ok: false, error: 'Aisyah belum dikasih izin Manage Roles di server ini nih.' };
       }
 
       const name = String(args.name || '').trim();
       if (!name || name.length > 100) {
-        return { ok: false, error: 'Nama role harus diisi (1 sampai 100 karakter).' };
+        return { ok: false, error: 'Nama role-nya diisi dulu ya (1 sampai 100 karakter).' };
       }
 
       const colorCheck = normalizeRoleColor(args.color);
       if (colorCheck.error) return { ok: false, error: colorCheck.error };
 
-      const reason = String(args.reason || `Diminta oleh admin bot (${invokerId})`).slice(0, 450);
+      const reason = String(args.reason || `Diminta oleh ${authority.roleLabel} (${invokerId}) lewat Aisyah`).slice(0, 450);
       const created = await guild.roles.create({
         name,
         ...(colorCheck.hex ? { colors: { primaryColor: colorCheck.hex } } : {}),
@@ -1498,7 +1498,7 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
 
     case 'delete_role': {
       if (!botMember.permissions.has(PermissionFlagsBits.ManageRoles)) {
-        return { ok: false, error: 'Bot belum punya izin Manage Roles di server ini.' };
+        return { ok: false, error: 'Aisyah belum dikasih izin Manage Roles di server ini nih.' };
       }
 
       const resolved = await resolveGuildRole(guild, args.target);
@@ -1506,22 +1506,22 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
       const { role } = resolved;
 
       if (role.id === guild.id) {
-        return { ok: false, error: 'Role @everyone tidak bisa dihapus.' };
+        return { ok: false, error: 'Role @everyone nggak bisa dihapus ya.' };
       }
       if (role.managed) {
         return {
           ok: false,
-          error: `Role "${role.name}" adalah role integrasi/bot yang dikelola Discord dan tidak bisa dihapus manual.`,
+          error: `Role "${role.name}" itu role integrasi yang dikelola Discord, jadi nggak bisa aku hapus manual.`,
         };
       }
       if (!role.editable) {
         return {
           ok: false,
-          error: `Tidak bisa menghapus role "${role.name}" karena posisi role-nya berada di atas atau sejajar dengan role tertinggi bot.`,
+          error: `Nggak bisa hapus role "${role.name}" karena posisi role-nya berada di atas atau sejajar sama role tertinggi Aisyah.`,
         };
       }
 
-      const reason = String(args.reason || `Diminta oleh admin bot (${invokerId})`).slice(0, 450);
+      const reason = String(args.reason || `Diminta oleh ${authority.roleLabel} (${invokerId}) lewat Aisyah`).slice(0, 450);
       const roleInfo = { id: role.id, name: role.name };
 
       if (confirmed !== true) {
@@ -1575,7 +1575,7 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
           return {
             ok: false,
             error:
-              'Kamu sedang tidak berada di voice channel mana pun, dan belum menyebutkan nama voice channel tujuan.',
+              'Kamu lagi nggak di voice channel mana pun nih, dan belum nyebutin nama voice channel tujuannya~',
           };
         }
       }
@@ -1598,7 +1598,7 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
           if (shouldCheckInvoker) {
             return {
               ok: false,
-              error: `Kamu sedang tidak berada di voice channel mana pun (dan tidak ada voice channel bernama "${rawChannel}").`,
+              error: `Kamu lagi nggak di voice channel mana pun nih (dan nggak ada voice channel bernama "${rawChannel}").`,
             };
           }
           return { ok: false, ...resolvedChannel };
@@ -1627,7 +1627,7 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
       ) {
         return {
           ok: false,
-          error: `Bot belum punya izin View Channel atau Connect di voice channel #${targetChannel.name}.`,
+          error: `Aisyah belum dikasih izin View Channel atau Connect di voice channel #${targetChannel.name} nih.`,
         };
       }
 
@@ -1640,7 +1640,7 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
       ) {
         return {
           ok: false,
-          error: `Voice channel #${targetChannel.name} sudah penuh (${targetChannel.userLimit} orang).`,
+          error: `Voice channel #${targetChannel.name} lagi penuh (${targetChannel.userLimit} orang), nggak muat buat Aisyah masuk~`,
         };
       }
 
@@ -1722,7 +1722,7 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
       if (!existing && !botVoice?.channelId) {
         return {
           ok: false,
-          error: 'Aku sedang tidak berada di voice channel mana pun di server ini.',
+          error: 'Aku lagi nggak nongkrong di voice channel mana pun di server ini kok.',
         };
       }
 
@@ -1734,13 +1734,13 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
       if (!adminAllowed) {
         const invokerMember = await guild.members.fetch(invokerId).catch(() => null);
         if (!invokerMember) {
-          return { ok: false, error: 'Gagal memverifikasi data member kamu di server ini.' };
+          return { ok: false, error: 'Aku nggak nemu data kamu di server ini deh.' };
         }
         const invokerPerms = currentChannel?.permissionsFor?.(invokerMember);
         if (invokerPerms && !invokerPerms.has(PermissionFlagsBits.ViewChannel)) {
           return {
             ok: false,
-            error: 'Aku sedang berada di voice channel privat yang tidak bisa kamu akses.',
+            error: 'Aku lagi di voice channel privat yang nggak bisa kamu akses nih~ 💅',
           };
         }
       }
@@ -1851,7 +1851,7 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
       }
 
       if (!stopRes.had_active && !leftVoice) {
-        return { ok: false, error: 'Tidak ada musik yang sedang diputar.' };
+        return { ok: false, error: 'Lagi nggak ada lagu yang aku puter kok.' };
       }
 
       return {
@@ -1871,7 +1871,7 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
           if (invokerPerms && !invokerPerms.has(PermissionFlagsBits.ViewChannel)) {
             return {
               ok: false,
-              error: 'Aku sedang berada di voice channel privat yang tidak bisa kamu akses.',
+              error: 'Aku lagi di voice channel privat yang nggak bisa kamu intip nih~ 💅',
             };
           }
         }
@@ -2078,7 +2078,7 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
 
     case 'move_member_voice': {
       if (!botMember.permissions.has(PermissionFlagsBits.MoveMembers)) {
-        return { ok: false, error: 'Bot belum punya izin Move Members di server ini.' };
+        return { ok: false, error: 'Aisyah belum dikasih izin Move Members di server ini nih.' };
       }
 
       const resolvedMember = await resolveGuildMember(guild, args.target);
@@ -2096,7 +2096,7 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
       if (!voiceState?.channelId) {
         return {
           ok: false,
-          error: `${member.displayName} sedang tidak berada di voice channel mana pun.`,
+          error: `${member.displayName} lagi nggak berada di voice channel mana pun nih.`,
         };
       }
 
@@ -2109,7 +2109,7 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
       const shouldDisconnect =
         args.channel === null || rawChannel.toLowerCase() === 'disconnect' || rawChannel === '';
 
-      const reason = String(args.reason || `Diminta oleh admin bot (${invokerId})`).slice(0, 450);
+      const reason = String(args.reason || `Diminta oleh ${authority.roleLabel} (${invokerId}) lewat Aisyah`).slice(0, 450);
 
       if (shouldDisconnect) {
         await member.voice.setChannel(null, reason);
@@ -2157,10 +2157,10 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
         };
       }
       if (hasMute && !botMember.permissions.has(PermissionFlagsBits.MuteMembers)) {
-        return { ok: false, error: 'Bot belum punya izin Mute Members di server ini.' };
+        return { ok: false, error: 'Aisyah belum dikasih izin Mute Members di server ini nih.' };
       }
       if (hasDeaf && !botMember.permissions.has(PermissionFlagsBits.DeafenMembers)) {
-        return { ok: false, error: 'Bot belum punya izin Deafen Members di server ini.' };
+        return { ok: false, error: 'Aisyah belum dikasih izin Deafen Members di server ini nih.' };
       }
 
       const resolvedMember = await resolveGuildMember(guild, args.target);
@@ -2178,11 +2178,11 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
       if (!voiceState?.channelId) {
         return {
           ok: false,
-          error: `${member.displayName} sedang tidak berada di voice channel mana pun.`,
+          error: `${member.displayName} lagi nggak berada di voice channel mana pun nih.`,
         };
       }
 
-      const reason = String(args.reason || `Diminta oleh admin bot (${invokerId})`).slice(0, 450);
+      const reason = String(args.reason || `Diminta oleh ${authority.roleLabel} (${invokerId}) lewat Aisyah`).slice(0, 450);
       if (hasMute) {
         await member.voice.setMute(args.server_mute, reason);
       }
@@ -2203,7 +2203,7 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
 
     case 'create_channel': {
       if (!botMember.permissions.has(PermissionFlagsBits.ManageChannels)) {
-        return { ok: false, error: 'Bot belum punya izin Manage Channels di server ini.' };
+        return { ok: false, error: 'Aisyah belum dikasih izin Manage Channels di server ini nih.' };
       }
 
       const name = String(args.name || '').trim();
@@ -2237,7 +2237,7 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
         rateLimitPerUser = secs;
       }
 
-      const reason = String(args.reason || `Diminta oleh admin bot (${invokerId})`).slice(0, 450);
+      const reason = String(args.reason || `Diminta oleh ${authority.roleLabel} (${invokerId}) lewat Aisyah`).slice(0, 450);
       const created = await guild.channels.create({
         name,
         type: channelType,
@@ -2263,7 +2263,7 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
 
     case 'edit_channel': {
       if (!botMember.permissions.has(PermissionFlagsBits.ManageChannels)) {
-        return { ok: false, error: 'Bot belum punya izin Manage Channels di server ini.' };
+        return { ok: false, error: 'Aisyah belum dikasih izin Manage Channels di server ini nih.' };
       }
 
       const resolved = await resolveGuildChannel(guild, args.target);
@@ -2327,7 +2327,7 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
         };
       }
 
-      const reason = String(args.reason || `Diminta oleh admin bot (${invokerId})`).slice(0, 450);
+      const reason = String(args.reason || `Diminta oleh ${authority.roleLabel} (${invokerId}) lewat Aisyah`).slice(0, 450);
       editOptions.reason = reason;
 
       const updated = await guild.channels.edit(targetChannel.id, editOptions);
@@ -2350,7 +2350,7 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
 
     case 'delete_channel': {
       if (!botMember.permissions.has(PermissionFlagsBits.ManageChannels)) {
-        return { ok: false, error: 'Bot belum punya izin Manage Channels di server ini.' };
+        return { ok: false, error: 'Aisyah belum dikasih izin Manage Channels di server ini nih.' };
       }
 
       const resolved = await resolveGuildChannel(guild, args.target);
@@ -2368,7 +2368,7 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
         };
       }
 
-      const reason = String(args.reason || `Diminta oleh admin bot (${invokerId})`).slice(0, 450);
+      const reason = String(args.reason || `Diminta oleh ${authority.roleLabel} (${invokerId}) lewat Aisyah`).slice(0, 450);
       const deletedInfo = {
         id: targetChannel.id,
         name: targetChannel.name,
@@ -2415,23 +2415,23 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
         ) {
           return {
             ok: false,
-            error: 'Bot belum punya izin Change Nickname / Manage Nicknames di server ini.',
+            error: 'Aisyah belum dikasih izin Change Nickname / Manage Nicknames di server ini nih.',
           };
         }
       } else {
         if (!botMember.permissions.has(PermissionFlagsBits.ManageNicknames)) {
-          return { ok: false, error: 'Bot belum punya izin Manage Nicknames di server ini.' };
+          return { ok: false, error: 'Aisyah belum dikasih izin Manage Nicknames di server ini nih.' };
         }
         if (member.id === guild.ownerId) {
           return {
             ok: false,
-            error: 'Tidak bisa mengubah nickname Owner server (batasan dari Discord).',
+            error: 'Nggak bisa ganti nickname Owner server nih (batasan dari Discord).',
           };
         }
         if (!member.manageable) {
           return {
             ok: false,
-            error: `Tidak bisa mengubah nickname ${member.displayName} karena posisi role bot lebih rendah atau sejajar dengannya.`,
+            error: `Nggak bisa ganti nickname ${member.displayName} karena posisi role Aisyah masih lebih rendah atau sejajar sama dia.`,
           };
         }
       }
@@ -2443,7 +2443,7 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
       }
 
       const newNickname = rawNick === '' ? null : rawNick;
-      const reason = String(args.reason || `Diminta oleh admin bot (${invokerId})`).slice(0, 450);
+      const reason = String(args.reason || `Diminta oleh ${authority.roleLabel} (${invokerId}) lewat Aisyah`).slice(0, 450);
       const previousNickname = member.nickname;
 
       await member.setNickname(newNickname, reason);
@@ -2461,7 +2461,7 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
 
     case 'kick_member': {
       if (!botMember.permissions.has(PermissionFlagsBits.KickMembers)) {
-        return { ok: false, error: 'Bot belum punya izin Kick Members di server ini.' };
+        return { ok: false, error: 'Aisyah belum dikasih izin Kick Members di server ini nih.' };
       }
 
       const resolved = await resolveGuildMember(guild, args.target);
@@ -2481,11 +2481,11 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
       if (!member.kickable) {
         return {
           ok: false,
-          error: `Tidak bisa kick ${member.displayName} karena posisi role bot di server ini lebih rendah atau sejajar dengannya.`,
+          error: `Nggak bisa kick ${member.displayName} karena posisi role Aisyah di server ini masih lebih rendah atau sejajar sama dia.`,
         };
       }
 
-      const reason = String(args.reason || `Diminta oleh admin bot (${invokerId})`).slice(0, 450);
+      const reason = String(args.reason || `Diminta oleh ${authority.roleLabel} (${invokerId}) lewat Aisyah`).slice(0, 450);
 
       if (confirmed !== true) {
         return queueConfirmation({
@@ -2509,14 +2509,14 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
 
     case 'timeout_member': {
       if (!botMember.permissions.has(PermissionFlagsBits.ModerateMembers)) {
-        return { ok: false, error: 'Bot belum punya izin Moderate Members (Timeout) di server ini.' };
+        return { ok: false, error: 'Aisyah belum dikasih izin Moderate Members (Timeout) di server ini nih.' };
       }
 
       const minutes = Number(args.duration_minutes);
       if (!Number.isInteger(minutes) || minutes < 0 || minutes > 40320) {
         return {
           ok: false,
-          error: 'duration_minutes harus berupa bilangan bulat antara 0 sampai 40320 menit (28 hari).',
+          error: 'duration_minutes harus bilangan bulat antara 0 sampai 40320 menit (28 hari) ya.',
         };
       }
 
@@ -2537,11 +2537,11 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
       if (!member.moderatable) {
         return {
           ok: false,
-          error: `Tidak bisa timeout ${member.displayName} karena posisi role bot lebih rendah atau sejajar dengannya.`,
+          error: `Nggak bisa timeout ${member.displayName} karena posisi role Aisyah lebih rendah atau sejajar sama dia.`,
         };
       }
 
-      const reason = String(args.reason || `Diminta oleh admin bot (${invokerId})`).slice(0, 450);
+      const reason = String(args.reason || `Diminta oleh ${authority.roleLabel} (${invokerId}) lewat Aisyah`).slice(0, 450);
       const durationMs = minutes === 0 ? null : minutes * 60 * 1000;
       await member.timeout(durationMs, reason);
 
@@ -2557,7 +2557,7 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
 
     case 'ban_member': {
       if (!botMember.permissions.has(PermissionFlagsBits.BanMembers)) {
-        return { ok: false, error: 'Bot belum punya izin Ban Members di server ini.' };
+        return { ok: false, error: 'Aisyah belum dikasih izin Ban Members di server ini nih.' };
       }
 
       const deleteDays =
@@ -2565,7 +2565,7 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
       if (!Number.isInteger(deleteDays) || deleteDays < 0 || deleteDays > 7) {
         return {
           ok: false,
-          error: 'delete_message_days harus bilangan bulat antara 0 sampai 7 hari.',
+          error: 'delete_message_days harus bilangan bulat antara 0 sampai 7 hari ya.',
         };
       }
 
@@ -2586,11 +2586,11 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
       if (!member.bannable) {
         return {
           ok: false,
-          error: `Tidak bisa ban ${member.displayName} karena posisi role bot lebih rendah atau sejajar dengannya.`,
+          error: `Nggak bisa ban ${member.displayName} karena posisi role Aisyah lebih rendah atau sejajar sama dia.`,
         };
       }
 
-      const reason = String(args.reason || `Diminta oleh admin bot (${invokerId})`).slice(0, 450);
+      const reason = String(args.reason || `Diminta oleh ${authority.roleLabel} (${invokerId}) lewat Aisyah`).slice(0, 450);
 
       if (confirmed !== true) {
         const deleteNote = deleteDays > 0 ? ` + hapus riwayat chat ${deleteDays} hari` : '';
@@ -2619,7 +2619,7 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
 
     case 'unban_member': {
       if (!botMember.permissions.has(PermissionFlagsBits.BanMembers)) {
-        return { ok: false, error: 'Bot belum punya izin Ban Members di server ini.' };
+        return { ok: false, error: 'Aisyah belum dikasih izin Ban Members di server ini nih.' };
       }
 
       const raw = String(args.target || '').trim();
@@ -2627,7 +2627,7 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
         return { ok: false, error: 'Target user untuk unban belum disebutkan.' };
       }
 
-      const reason = String(args.reason || `Diminta oleh admin bot (${invokerId})`).slice(0, 450);
+      const reason = String(args.reason || `Diminta oleh ${authority.roleLabel} (${invokerId}) lewat Aisyah`).slice(0, 450);
       const snowflakeId = parseSnowflakeId(raw);
 
       if (snowflakeId) {
@@ -2688,14 +2688,14 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
 
     case 'purge_messages': {
       if (!channel || typeof channel.bulkDelete !== 'function') {
-        return { ok: false, error: 'Channel ini tidak mendukung penghapusan pesan massal.' };
+        return { ok: false, error: 'Channel ini nggak bisa dipake buat hapus pesan massal nih.' };
       }
 
       const permsInChannel = channel.permissionsFor(botMember);
       if (!permsInChannel?.has(PermissionFlagsBits.ManageMessages)) {
         return {
           ok: false,
-          error: 'Bot belum punya izin Manage Messages di channel ini.',
+          error: 'Aisyah belum dikasih izin Manage Messages di channel ini nih.',
         };
       }
 
@@ -2750,8 +2750,8 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
           ok: false,
           error:
             skippedProtectedSuperAdmin > 0
-              ? 'Tidak ada pesan yang boleh dihapus (pesan milik Pemilik Bot / Super Admin dilindungi).'
-              : 'Tidak ada pesan yang cocok untuk dihapus.',
+              ? 'Nggak ada pesan yang boleh aku hapus nih (pesan milik Super Admin kesayanganku nggak boleh disentuh!).'
+              : 'Nggak ada pesan yang cocok buat dihapus nih.',
         };
       }
 
@@ -2791,7 +2791,7 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
       if (scope === 'global' && !isSuperAdmin) {
         return {
           ok: false,
-          error: 'Hanya Super Admin pemilik bot yang boleh menyimpan memori global lintas server.',
+          error: 'Akses ditolak: Cuma Super Admin kesayanganku aja yang boleh nyimpan ingatan global lintas server ya~ 💋',
         };
       }
 
@@ -2925,8 +2925,8 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
           ok: false,
           error:
             serverEntries.length > 0
-              ? 'Tidak ada catatan memori yang boleh dihapus (seluruh catatan dikunci oleh Super Admin).'
-              : 'Memori khusus server ini masih kosong.',
+              ? 'Nggak ada catatan yang boleh aku hapus nih (semua dikunci sama Super Admin).'
+              : 'Ingatanku di server ini emang masih kosong kok.',
         };
       }
 

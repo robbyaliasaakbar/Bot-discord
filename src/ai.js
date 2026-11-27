@@ -421,11 +421,11 @@ export async function generateReply({
   }
 
   if (!finalReply && outputAttachments.length > 0) {
-    finalReply = 'Ini hasilnya ya! 📎';
+    finalReply = 'Ini hasilnya udah aku siapin buat kamu~ 📎💋';
   }
 
   if (!finalReply) {
-    throw new Error('Provider AI mengembalikan respons kosong.');
+    throw new Error('Respons kosong.');
   }
 
   const historyUserSummary = formatHistorySummary({

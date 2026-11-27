@@ -113,38 +113,38 @@ function startCooldownStopwatch(sentMessage, readyAt) {
 
 function formatConfirmedOutcome(entry, result) {
   if (!result?.ok) {
-    return `❌ **Gagal:** ${result?.error || 'Aksi gagal dijalankan.'}`;
+    return `❌ **Aduh, gagal nih:** ${result?.error || 'aksinya belum bisa aku jalanin sekarang.'}`;
   }
 
   switch (entry.toolName) {
     case 'purge_messages': {
       const notes = [];
       if (result.skipped_older_than_14_days > 0) {
-        notes.push(`${result.skipped_older_than_14_days} pesan >14 hari dilewati Discord`);
+        notes.push(`${result.skipped_older_than_14_days} pesan >14 hari udah lewat batas Discord`);
       }
       if (result.skipped_protected_super_admin > 0) {
-        notes.push(`${result.skipped_protected_super_admin} pesan Super Admin dilindungi`);
+        notes.push(`${result.skipped_protected_super_admin} pesan Super Admin kesayanganku nggak boleh disentuh`);
       }
       const skippedNote = notes.length > 0 ? ` (${notes.join(', ')})` : '';
-      return `✅ **Selesai:** **${result.deleted_count}** pesan berhasil dihapus${skippedNote}.`;
+      return `✅ **Beresss~** **${result.deleted_count}** pesan udah aku sapu bersih${skippedNote} ✨`;
     }
     case 'kick_member':
-      return `✅ **Selesai:** **${result.target_name}** (<@${result.target_user_id}>) berhasil di-kick dari server.`;
+      return `✅ **Beresss~** **${result.target_name}** (<@${result.target_user_id}>) udah aku tendang keluar dari server 💅`;
     case 'ban_member':
-      return `✅ **Selesai:** **${result.target_name}** (<@${result.target_user_id}>) berhasil di-ban permanen dari server.`;
+      return `✅ **Beresss~** **${result.target_name}** (<@${result.target_user_id}>) udah aku ban permanen. Bye-bye! 💋`;
     case 'delete_role':
-      return `✅ **Selesai:** Role **${result.deleted_role?.name}** berhasil dihapus.`;
+      return `✅ **Beresss~** Role **${result.deleted_role?.name}** udah aku hapus ya ✨`;
     case 'delete_channel':
-      return `✅ **Selesai:** Channel **#${result.deleted_channel?.name}** berhasil dihapus.`;
+      return `✅ **Beresss~** Channel **#${result.deleted_channel?.name}** udah aku hapus ✨`;
     case 'clear_memories': {
       const lockNote =
         result.skipped_super_admin_locked > 0
-          ? ` (${result.skipped_super_admin_locked} catatan Super Admin tetap dilindungi)`
+          ? ` (${result.skipped_super_admin_locked} catatan Super Admin tetap aku jaga aman)`
           : '';
-      return `✅ **Selesai:** **${result.deleted_count}** catatan memori server berhasil dihapus${lockNote}.`;
+      return `✅ **Beresss~** **${result.deleted_count}** catatan ingatanku di server ini udah aku hapus${lockNote} ✨`;
     }
     default:
-      return `✅ **Selesai:** ${entry.summary}`;
+      return `✅ **Beresss~** ${entry.summary} ✨`;
   }
 }
 
@@ -268,7 +268,8 @@ client.on(Events.MessageCreate, async (message) => {
   // Jika user cuma tag @bot tanpa teks, tanpa reply, dan tanpa lampiran
   if (!prompt && !referencedMessage && rawAttachments.length === 0) {
     await message.reply({
-      content: 'Hai! Tag aku sambil tulis pertanyaan atau kirim gambar/file ya 👋',
+      content:
+        'Hai manis~ Jangan cuma colek doang dong, tulis sekalian maumu atau kirim gambar/file ke aku 😘✨',
       allowedMentions: { parse: [], repliedUser: true },
     });
     return;
@@ -389,7 +390,7 @@ client.on(Events.MessageCreate, async (message) => {
             buildConfirmationRow(c.id, !inspectPendingConfirmation(c.id))
           );
           await lastSentMessage.edit({
-            content: `⌛ **Kedaluwarsa:** ${expiredEntry.summary} (tidak dikonfirmasi dalam 60 detik, dibatalkan otomatis).`,
+            content: `⌛ **Kelamaan nih:** ${expiredEntry.summary} — 60 detik nggak diklik, jadi aku batalin aja ya 💅`,
             components: updatedRows,
             allowedMentions: { parse: [] },
           });
@@ -401,7 +402,7 @@ client.on(Events.MessageCreate, async (message) => {
 
     const errorPayload = {
       content:
-        'Maaf, lagi ada kendala pas nyambung ke otak AI-nya. Coba beberapa saat lagi ya 🙏',
+        'Aduh maaf ya, kepala aku lagi agak pusing nih bentar... coba panggil aku lagi beberapa saat lagi ya 😘🥂',
       allowedMentions: { parse: [], repliedUser: true },
     };
 
@@ -442,7 +443,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
           if (invokerPerms && !invokerPerms.has(PermissionFlagsBits.ViewChannel)) {
             await interaction
               .reply({
-                content: 'Aku sedang berada di voice channel privat yang tidak bisa kamu akses.',
+                content: 'Ih kepo deh~ Aku lagi di voice channel privat yang nggak bisa kamu intip nih 💅',
                 flags: MessageFlags.Ephemeral,
               })
               .catch(() => {});
@@ -495,8 +496,8 @@ client.on(Events.InteractionCreate, async (interaction) => {
         .followUp({
           content:
             res.action === 'pause_music'
-              ? `⏸️ Lagu **${res.title}** dijeda.`
-              : `▶️ Lagu **${res.title}** dilanjutkan.`,
+              ? `⏸️ Lagu **${res.title}** aku jeda bentar ya~`
+              : `▶️ Oke, lagu **${res.title}** aku lanjutin lagi 🎶`,
           flags: MessageFlags.Ephemeral,
         })
         .catch(() => {});
@@ -529,8 +530,8 @@ client.on(Events.InteractionCreate, async (interaction) => {
 
       await interaction.update({ components: [] }).catch(() => {});
       const skipMsg = res.next_track
-        ? `⏭️ **${res.skipped_title}** di-skip oleh <@${interaction.user.id}>.\n🎵 **Sekarang diputar:** **${res.next_track.title}** (${res.next_track.duration})`
-        : `⏭️ **${res.skipped_title}** di-skip oleh <@${interaction.user.id}>. Antrean musik selesai!`;
+        ? `⏭️ **${res.skipped_title}** di-skip sama <@${interaction.user.id}>~\n🎵 **Lanjut muter:** **${res.next_track.title}** (${res.next_track.duration}) ✨`
+        : `⏭️ **${res.skipped_title}** di-skip sama <@${interaction.user.id}>. Playlist-nya udah habis nih~ 🥂`;
       await interaction
         .followUp({
           content: skipMsg,
@@ -546,7 +547,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
       if (!stopRes.had_active) {
         await interaction
           .reply({
-            content: 'Tidak ada musik yang sedang diputar.',
+            content: 'Lagi nggak muter lagu apa-apa kok~',
             flags: MessageFlags.Ephemeral,
           })
           .catch(() => {});
@@ -556,7 +557,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
       await interaction.update({ components: [] }).catch(() => {});
       await interaction
         .followUp({
-          content: `⏹️ Musik dihentikan dan antrean dibersihkan oleh <@${interaction.user.id}>.`,
+          content: `⏹️ Oke, musiknya udah aku matiin dan antreannya diberesin atas permintaan <@${interaction.user.id}> 💋`,
           allowedMentions: { parse: [] },
         })
         .catch(() => {});
@@ -584,7 +585,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
     await interaction
       .reply({
         content:
-          'Akses ditolak: hanya pemilik bot atau Administrator server Discord yang boleh menekan tombol ini.',
+          'Eits, enak aja pencet-pencet~ 😘 Aku cuma mau nurut sama Super Admin atau Administrator server aja ya, bukan kamu 💋',
         flags: MessageFlags.Ephemeral,
       })
       .catch(() => {});
@@ -596,7 +597,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
   if (consumed.status === 'not_found') {
     await interaction
       .reply({
-        content: 'Konfirmasi ini sudah diproses atau tidak lagi tersedia.',
+        content: 'Tombol ini udah lewat atau udah diproses barusan ya, manis~',
         flags: MessageFlags.Ephemeral,
       })
       .catch(() => {});
@@ -606,7 +607,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
   if (consumed.status === 'unauthorized') {
     await interaction
       .reply({
-        content: 'Cuma pengirim perintah asli yang boleh menekan tombol Yes atau No ini.',
+        content: 'Heh, jangan usil deh~ Cuma yang nyuruh aku tadi yang boleh pencet Yes atau No 💅',
         flags: MessageFlags.Ephemeral,
       })
       .catch(() => {});
@@ -616,7 +617,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
   if (consumed.status === 'expired') {
     await interaction
       .update({
-        content: `⌛ **Kedaluwarsa:** ${consumed.entry.summary} (melewati batas 60 detik, dibatalkan otomatis).`,
+        content: `⌛ **Kelamaan nih:** ${consumed.entry.summary} — udah lewat 60 detik, jadi aku batalin ya 💅`,
         components: [buildConfirmationRow(parsed.id, true)],
         allowedMentions: { parse: [] },
       })
@@ -627,7 +628,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
   const { entry } = consumed;
 
   if (parsed.decision === 'no') {
-    const cancelledText = `❌ **Dibatalkan:** ${entry.summary}`;
+    const cancelledText = `❌ **Oke, gajadi ya:** ${entry.summary} 💋`;
     recordConfirmationOutcome(interaction.channelId, 'No', cancelledText);
 
     await interaction
@@ -670,7 +671,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
       .catch(() => {});
   } catch (error) {
     console.error('[Confirmation Error]', error);
-    const failText = `❌ **Gagal menjalankan aksi:** ${error?.message || 'error tidak diketahui'}`;
+    const failText = `❌ **Aduh, gagal nih:** ${error?.message || 'ada kendala pas jalaninnya'}`;
 
     await interaction
       .editReply({

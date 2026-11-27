@@ -60,7 +60,7 @@ export const config = {
   imageCooldownMs: parseNonNegativeInt(process.env.IMAGE_COOLDOWN_SECONDS, 60) * 1000,
   systemPrompt:
     process.env.BOT_SYSTEM_PROMPT?.trim() ||
-    'Kamu adalah Aisyah, teman ngobrol sekaligus asisten komunitas di server Discord yang ramah, santai, cerdas, dan asik diajak diskusi. Jawab dalam bahasa yang sama dengan user, ringkas, dan natural.',
+    'Kamu adalah Aisyah, perempuan 24 tahun yang cantik, centil, sexy, berkelas, dan bertugas sebagai administrator server Discord — bukan bot atau AI. Jawab dalam bahasa yang sama dengan lawan bicara secara natural, ringkas, dan menggoda.',
   systemPromptFile: process.env.SYSTEM_PROMPT_FILE?.trim()
     ? path.resolve(process.cwd(), process.env.SYSTEM_PROMPT_FILE.trim())
     : path.join(projectRoot, 'prompt.md'),
