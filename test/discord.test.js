@@ -306,7 +306,7 @@ test('update_member_roles menambah dan melepas role sesuai hierarki bot', async 
   );
 
   assert.equal(blockedRes.ok, false);
-  assert.match(blockedRes.error, /posisi role-nya/i);
+  assert.match(blockedRes.error, /posisi rolenya/i);
 });
 
 test('move_member_voice memindahkan member yang ada di voice channel', async () => {

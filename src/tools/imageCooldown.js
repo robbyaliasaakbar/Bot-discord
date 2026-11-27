@@ -16,20 +16,20 @@ export function getImageCooldownMs() {
 
 export function buildImageCooldownMessage({ remainingSeconds, readyAtUnix }) {
   return [
-    '⏳ **Sabar dong manis, jangan buru-buru~ (Cooldown 1 Menit)**',
-    'Habis bikinin/ngeditin gambar, aku butuh napas dulu **60 detik (1 menit)** ya sebelum bikinin lagi 💅',
+    '**Jeda Pembuatan Gambar (Cooldown 1 Menit)**',
+    'Sabar sebentar, setelah selesai membuat atau mengedit gambar ada jeda wajib **60 detik (1 menit)** sebelum aku bisa melakukannya lagi.',
     '',
-    `⏱️ **Stopwatch Cooldown:** **${remainingSeconds} detik** lagi (siap <t:${readyAtUnix}:R>)`,
-    '👉 Nanti **minta lagi aja** pas waktunya udah kelar ya 😘',
+    `**Stopwatch Cooldown:** **${remainingSeconds} detik** lagi (siap <t:${readyAtUnix}:R>)`,
+    'Silakan kirim permintaan ulang setelah waktu jedanya selesai.',
   ].join('\n');
 }
 
 export function buildImageReadyMessage() {
-  return '✅ **Udah siap nih, manis~** Jeda 1 menitnya udah kelar, ayo kirim request gambar kamu sekarang 😘✨';
+  return '**Jeda 1 menit sudah selesai.** Silakan kirim permintaan pembuatan atau edit gambar sekarang.';
 }
 
 export function buildInFlightMessage() {
-  return '⏳ Eh sabar dulu ya, request gambar kamu sebelumnya masih lagi aku kerjain nih~ 💅';
+  return 'Permintaan gambarmu yang sebelumnya masih sedang aku kerjakan, tunggu sampai selesai terlebih dahulu.';
 }
 
 export function checkImageCooldown(userId, now = Date.now()) {

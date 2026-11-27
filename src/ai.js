@@ -421,11 +421,11 @@ export async function generateReply({
   }
 
   if (!finalReply && outputAttachments.length > 0) {
-    finalReply = 'Ini hasilnya udah aku siapin buat kamu~ 📎💋';
+    finalReply = 'Ini hasilnya sudah aku siapkan.';
   }
 
   if (!finalReply) {
-    throw new Error('Respons kosong.');
+    throw new Error('Tidak ada respons yang diterima.');
   }
 
   const historyUserSummary = formatHistorySummary({

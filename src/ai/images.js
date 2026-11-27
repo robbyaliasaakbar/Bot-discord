@@ -170,7 +170,7 @@ export async function generateImageWithProvider({
     process.env.OPENAI_MODEL?.trim();
 
   if (!activeModel) {
-    throw new Error('Layanan gambarnya belum disetting nih.');
+    throw new Error('Layanan gambarnya belum dikonfigurasi.');
   }
 
   try {
@@ -233,7 +233,7 @@ export async function editImageWithProvider({
     process.env.OPENAI_MODEL?.trim();
 
   if (!activeModel) {
-    throw new Error('Layanan gambarnya belum disetting nih.');
+    throw new Error('Layanan gambarnya belum dikonfigurasi.');
   }
 
   try {

@@ -107,7 +107,7 @@ export function isChannelAllowed(channelId, allowedChannelIds) {
  */
 export function splitMessage(text, maxLength = 1950) {
   const input = String(text || '').trim();
-  if (!input) return ['Hmm, aku lagi bengong sebentar... coba panggil aku lagi ya 😘'];
+  if (!input) return ['Maaf, pikiranku sempat kosong sebentar. Coba ulangi pesanmu.'];
   if (input.length <= maxLength) return [input];
 
   const chunks = [];

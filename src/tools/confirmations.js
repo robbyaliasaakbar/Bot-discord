@@ -117,13 +117,11 @@ export function buildConfirmationRow(id, disabled = false) {
     new ButtonBuilder()
       .setCustomId(`${CONFIRM_YES_PREFIX}${id}`)
       .setLabel('Yes')
-      .setEmoji('✅')
       .setStyle(ButtonStyle.Danger)
       .setDisabled(disabled),
     new ButtonBuilder()
       .setCustomId(`${CONFIRM_NO_PREFIX}${id}`)
       .setLabel('No')
-      .setEmoji('❌')
       .setStyle(ButtonStyle.Secondary)
       .setDisabled(disabled)
   );

@@ -6,12 +6,12 @@ Seluruh catatan perubahan penting pada proyek **Aisyah Discord AI Chatbot** dido
 
 ## [2026-11-28]
 
-### v1.9.2 — Penyelarasan Seluruh Pesan Hardcoded UI & Tool dengan Persona Aisyah
+### v1.9.2 — Penyelarasan Copywriting Elegan Tanpa Emoji dan Tanpa Kata Bot atau AI
 **Tanggal:** 28 November 2026
-- **Changed (`src/index.js`, `src/ai.js`, `src/utils/discord.js`, `src/utils/prompt.js`, `src/config.js`):**
-  - Mengubah seluruh balasan hardcoded Discord (sapaan mention kosong, pesan kendala AI, tombol konfirmasi Yes/No, kedaluwarsa, penolakan non-admin pada tombol, dan fallback lampiran) agar selaras dengan persona Aisyah tanpa menyebut kata `"bot"` atau `"AI"`.
-- **Changed (`src/tools/discordTools.js`, `src/tools/imageCooldown.js`, `src/music/player.js`, `src/utils/memory.js`, `src/ai/images.js`):**
-  - Menyelaraskan seluruh pesan error, status antrean musik, stopwatch cooldown gambar 60 detik, dan pesan penolakan kasta/hak akses internal tool ke gaya bicara Aisyah sambil tetap menjaga informasi teknis izin Discord & mekanisme keamanan (`super_admin` > `discord_admin` > `member`).
+- **Changed (`src/index.js`, `src/ai.js`, `src/utils/discord.js`, `src/utils/prompt.js`, `src/config.js`, `src/tools/confirmations.js`):**
+  - Mengubah seluruh balasan hardcoded Discord (sapaan mention kosong, pesan kendala, tombol konfirmasi Yes atau No, kedaluwarsa, penolakan selain admin pada tombol, dan fallback lampiran) ke gaya penulisan elegan tanpa emoji, tanpa em dash, tanpa tanda hubung selain kata ulang, tanpa titik koma, tanpa tanda tambah, serta tanpa menyebut kata bot atau AI.
+- **Changed (`src/tools/discordTools.js`, `src/tools/imageCooldown.js`, `src/music/player.js`, `src/utils/memory.js`, `src/utils/attachments.js`, `src/ai/images.js`, `test/discord.test.js`):**
+  - Menyelaraskan seluruh pesan error, status antrean musik, tombol kontrol musik, stopwatch cooldown gambar 60 detik, serta pesan penolakan kasta internal tool agar konsisten dengan gaya elegan tanpa emoji sambil menjaga seluruh mekanisme keamanan dan izin Discord.
 
 ---
 

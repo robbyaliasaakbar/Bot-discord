@@ -148,7 +148,7 @@ export async function extractTextFromBuffer(buffer, { name = 'file.txt', content
       return {
         kind: 'pdf',
         pages: result.totalPages || 0,
-        text: '(PDF berhasil dibuka, tetapi tidak ada teks yang bisa diekstrak — kemungkinan berisi gambar hasil scan.)',
+        text: '(PDF berhasil dibuka, tetapi tidak ada teks yang bisa diekstrak karena kemungkinan berisi gambar hasil scan.)',
         truncated: false,
       };
     }
@@ -203,7 +203,7 @@ export async function extractTextFromBuffer(buffer, { name = 'file.txt', content
   if (!isMostlyTextBuffer(buffer)) {
     return {
       kind: 'binary',
-      text: `(File biner "${name}", ukuran ${formatBytes(buffer.length)} — bukan file teks yang bisa dibaca langsung.)`,
+      text: `(File biner "${name}", ukuran ${formatBytes(buffer.length)}, bukan file teks yang bisa dibaca langsung.)`,
       truncated: false,
     };
   }

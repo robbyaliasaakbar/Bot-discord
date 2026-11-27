@@ -139,7 +139,7 @@ export function renderMemoryMarkdown(entries) {
     '# Memori Khusus Aisyah',
     '',
     'File ini menyimpan catatan memori jangka panjang Aisyah (terpisah dari `prompt.md`).',
-    'Mas bisa mengedit file ini langsung kapan saja — perubahan otomatis disinkronkan ke `data/memory.json`, dan Aisyah membaca datanya dari `data/memory.json`.',
+    'Mas bisa mengedit file ini langsung kapan saja, perubahan otomatis disinkronkan ke `data/memory.json`, dan Aisyah membaca datanya dari `data/memory.json`.',
     '',
     '> Tips: Baris bullet biasa (`- isi catatan`) juga otomatis terbaca sebagai `lock:super_admin`. Untuk catatan member, kaitkan dengan `user_id` agar Aisyah tetap kenal walau member mengganti nickname.',
     '',
@@ -330,7 +330,7 @@ export function createMemoryStore({ mdPath, jsonPath, maxEntries = 100 }) {
           return {
             ok: false,
             error:
-              'Akses ditolak: catatan ini dikunci sama Super Admin kesayanganku, jadi Administrator biasa nggak boleh ngubah ya~ 💋',
+              'Akses ditolak. Catatan memori ini dikunci oleh Super Admin dan tidak dapat diubah oleh Administrator server.',
           };
         }
 
@@ -427,7 +427,7 @@ export function createMemoryStore({ mdPath, jsonPath, maxEntries = 100 }) {
         return {
           ok: false,
           error:
-            'Akses ditolak: catatan ini dikunci sama Super Admin kesayanganku, jadi Administrator biasa nggak boleh hapus ya~ 💋',
+            'Akses ditolak. Catatan memori ini dikunci oleh Super Admin dan tidak dapat dihapus oleh Administrator server.',
         };
       }
 
@@ -442,7 +442,7 @@ export function createMemoryStore({ mdPath, jsonPath, maxEntries = 100 }) {
       return {
         ok: false,
         error:
-          'Akses ditolak: cuma Super Admin aja yang boleh hapus seluruh ingatan global/semua server ya~ 💋',
+          'Akses ditolak. Hanya Super Admin yang boleh menghapus seluruh ingatan global atau semua server.',
       };
     }
 
@@ -473,8 +473,8 @@ export function createMemoryStore({ mdPath, jsonPath, maxEntries = 100 }) {
           ok: false,
           error:
             skippedLocked > 0
-              ? 'Nggak ada catatan yang bisa aku hapus nih (catatan Super Admin tetap aku jaga aman).'
-              : 'Ingatanku di server ini emang masih kosong kok.',
+              ? 'Tidak ada catatan yang bisa aku hapus karena catatan milik Super Admin tetap aku lindungi.'
+              : 'Ingatanku di server ini masih kosong.',
         };
       }
 
@@ -514,7 +514,7 @@ export function createMemoryStore({ mdPath, jsonPath, maxEntries = 100 }) {
 
     if (userMatched.length > 0) {
       lines.push(
-        '[Memori Khusus User di Percakapan Ini (terikat ke user_id — tetap akurat walau nickname berubah):]'
+        '[Memori Khusus User di Percakapan Ini, terikat ke user_id sehingga tetap akurat meski nickname berubah:]'
       );
       for (const entry of userMatched) {
         const line = `- [user_id:${entry.userId} | ${entry.category}] ${entry.content}`;
