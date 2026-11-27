@@ -1,0 +1,26 @@
+{
+  "name": "discord-ai-chatbot",
+  "version": "1.0.0",
+  "description": "Discord AI chatbot triggered by @mention using an OpenAI-compatible API",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "check": "node --check src/index.js src/config.js src/ai.js src/utils/discord.js src/utils/prompt.js src/utils/attachments.js src/tools/discordTools.js src/tools/confirmations.js src/tools/imageCooldown.js src/music/player.js src/ai/images.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "dependencies": {
+    "@discordjs/voice": "^0.19.2",
+    "discord.js": "^14.16.3",
+    "docx": "^9.16.1",
+    "dotenv": "^16.4.7",
+    "mammoth": "^1.13.0",
+    "openai": "^4.77.0",
+    "opusscript": "^0.0.8",
+    "unpdf": "^2.2.3"
+  }
+}

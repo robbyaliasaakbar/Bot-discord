@@ -1,0 +1,8 @@
+node_modules/
+bin/
+.env
+.env.local
+prompt.md
+logs/
+*.log
+.DS_Store

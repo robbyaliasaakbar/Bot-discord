@@ -1,0 +1,138 @@
+# Aisyah — Discord AI Chatbot & Assistant
+
+Bot Discord berbasis **Node.js (ESM)** yang dipicu lewat `@mention` dan terhubung ke **provider AI OpenAI-compatible**. Aisyah dirancang untuk menjadi teman ngobrol komunitas yang santai sekaligus asisten server dengan dukungan **31 tool calling** (13 fitur publik untuk seluruh member dan 18 fitur admin terkunci ketat), pemutar musik voice channel, pembaca/editor dokumen multimodal, serta sistem pembuatan/edit gambar.
+
+---
+
+## Arsitektur Sistem
+
+```text
+Discord Gateway (discord.js v14)
+ ├── MessageCreate (@mention / reply / lampiran gambar & file)
+ │     ├── Filter guild, ALLOWED_CHANNEL_IDS, mention user/role/channel
+ │     ├── src/utils/attachments.js ──> Unduh aman (CDN Discord) + ekstrak teks (PDF/DOCX/DOC/MD/Kode) + base64 gambar
+ │     ├── src/utils/prompt.js      ──> Muat prompt.md (auto-reload saat file diedit)
+ │     └── src/ai.js                ──> OpenAI-compatible Chat Completions + Tool Calling Loop (maks 8 putaran)
+ │           ├── getToolsForUser(isBotAdmin)
+ │           │     ├── Member Biasa : 13 Tool Publik (voice, musik, baca/edit file, gambar)
+ │           │     └── Bot Admin    : Semua 31 Tool (13 publik + 18 admin/moderasi)
+ │           └── src/tools/discordTools.js
+ │                 ├── Aksi Destruktif ──> src/tools/confirmations.js (Tombol ✅ Yes / ❌ No, TTL 60d)
+ │                 ├── Musik Voice     ──> src/music/player.js (yt-dlp + ffmpeg + @discordjs/voice + opusscript)
+ │                 ├── Edit/Buat File  ──> Buffer UTF-8 / .docx (AttachmentBuilder)
+ │                 └── Bikin/Edit Img  ──> src/tools/imageCooldown.js (Jeda 60d + Stopwatch) + src/ai/images.js
+ │
+ └── InteractionCreate (Tombol Interaktif)
+       ├── confirm_yes:<id> / confirm_no:<id> ──> Eksekusi atau batalkan aksi destruktif (khusus pembuat perintah)
+       └── music_ctrl:<action>                ──> Pause/Resume, Skip, Stop, Loop, Queue (member di VC yang sama)
+```
+
+---
+
+## Struktur Proyek
+
+| Path | Fungsi |
+| :--- | :--- |
+| `src/index.js` | Entry point Discord client (`Guilds`, `GuildMessages`, `GuildVoiceStates`, `MessageContent`), penanganan `@mention`, unduh lampiran pesan & reply, pengiriman pesan panjang (<2.000 karakter), tombol interaktif, stopwatch cooldown, dan *graceful shutdown*. |
+| `src/config.js` | Validasi variabel wajib `.env`, parsing daftar ID (`BOT_ADMIN_USER_IDS`, `ALLOWED_CHANNEL_IDS`), path `prompt.md`, path `yt-dlp`/`ffmpeg`, serta konfigurasi opsional model/endpoint gambar & durasi cooldown. |
+| `src/ai.js` | Klien OpenAI-compatible, format metadata pengirim/mention/reply/lampiran, payload multimodal (`image_url`), cache riwayat percakapan per channel di RAM (LRU maks 100 channel), loop eksekusi tool, dan short-circuit respons hardcoded cooldown. |
+| `src/ai/images.js` | Pembuat & pengedit gambar via `images.generate` / `images.edit` dengan fallback otomatis ke `chat.completions` multimodal jika gateway memakai endpoint chat untuk output gambar. |
+| `src/tools/discordTools.js` | Definisi 31 schema tool dan eksekutornya, pembagian `PUBLIC_TOOL_NAMES` vs tool admin, validasi izin & hierarki role Discord, dan guard target moderasi. |
+| `src/tools/confirmations.js` | Penyimpanan sementara (*single-use*, TTL 60 detik) dan builder tombol `✅ Yes` / `❌ No` untuk aksi destruktif. |
+| `src/tools/imageCooldown.js` | Pengelola kunci proses paralel dan cooldown hardcoded **60 detik** per user setelah generate/edit gambar selesai, lengkap dengan pesan stopwatch `<t:UNIX:R>`. |
+| `src/music/player.js` | Mesin pemutar musik per server (`@discordjs/voice` + `yt-dlp` + `ffmpeg` + `opusscript`), validasi anti-SSRF URL, antrean hingga 50 lagu, kontrol pause/resume/skip/stop/volume/loop, tombol kontrol, dan cleanup child process. |
+| `src/utils/attachments.js` | Pengunduh lampiran aman dari CDN Discord, encoder gambar base64, ekstraktor teks `.pdf` (`unpdf`), `.docx` (`mammoth`), `.doc`, serta semua file teks/kode UTF-8, plus pembuat file `.docx` (`docx`) dan sanitasi nama file output. |
+| `src/utils/discord.js` | Pembersih teks prompt dari mention bot, ekstraktor mention user/role/channel, filter channel, dan pemecah pesan 2.000 karakter dengan penutup code block otomatis. |
+| `src/utils/prompt.js` | Loader `prompt.md` dengan deteksi perubahan file (*auto-reload* tanpa restart bot) serta fallback ke `BOT_SYSTEM_PROMPT`. |
+| `prompt.example.md` | Template contoh system prompt untuk di-commit ke repository (salin menjadi `prompt.md` saat setup). |
+| `prompt.md` | File Markdown eksternal berisi kepribadian & aturan AI aktif (diabaikan oleh `.gitignore` agar kustomisasi lokal tidak ikut ter-commit). |
+| `ecosystem.config.cjs` | Konfigurasi PM2 untuk menjalankan bot secara persisten (`max_memory_restart: 250M`). |
+| `test/discord.test.js` | Suite unit test (`node --test`) untuk utilitas Discord, keamanan tool, konfirmasi, voice, musik, lampiran, dan cooldown gambar. |
+
+---
+
+## Fitur Lengkap & Hak Akses
+
+### 1. Fitur Publik (Seluruh Member Server)
+Dapat digunakan oleh semua member di channel yang diizinkan (`ALLOWED_CHANNEL_IDS`):
+- **Obrolan & Multimodal:**
+  - Mengobrol natural di channel saat `@Aisyah` di-mention (mendukung konteks pesan yang di-reply).
+  - **Lihat Gambar (*Vision*):** membaca dan menjelaskan gambar `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif` (hingga 4 gambar, maks 8 MB/gambar).
+  - **Baca Dokumen & File:** mengekstrak dan menjelaskan isi `.pdf`, `.docx`, `.doc`, `.md`, `.txt`, `.json`, `.csv`, `.svg`, dan berbagai file kode/teks lainnya (maks 5 MB, hingga 15.000 karakter per file).
+- **Edit / Buat File (`send_file`):** mengedit file teks/kode/dokumen yang dikirim member lalu mengirim balik hasilnya sebagai file lampiran Discord (termasuk format `.docx`).
+- **Bikin & Edit Gambar (`generate_image`, `edit_image`):** membuat gambar baru dari prompt atau mengedit gambar lampiran/reply (terkena jeda cooldown wajib 60 detik per user setelah selesai).
+- **Voice Channel (`join_voice_channel`, `leave_voice_channel`):** memanggil Aisyah masuk ke voice channel (*"masuk voice sini"*) atau menyuruh keluar dari voice (dibatasi hanya untuk channel yang bisa diakses member tersebut).
+- **Pemutar Musik Lengkap (`play_music`, `pause_music`, `resume_music`, `skip_music`, `stop_music`, `get_music_queue`, `set_music_volume`, `set_music_loop`):**
+  - Mendukung pencarian judul YouTube maupun URL langsung/playlist (maks 10 lagu per import playlist, 50 antrean).
+  - Tombol kontrol interaktif di chat (`⏸️ Pause/Resume`, `⏭️ Skip`, `⏹️ Stop`, `🔁 Loop`, `📜 Queue`).
+  - Kontrol playback hanya diizinkan bagi member yang berada di voice channel yang sama dengan bot.
+
+### 2. Fitur Admin & Moderasi (Khusus `BOT_ADMIN_USER_IDS`)
+18 tool admin terkunci ketat dan tidak dikirim ke AI untuk member non-admin:
+- **Informasi:** `get_server_info`, `get_member_info`, `list_roles`, `list_channels`
+- **Role:** `update_member_roles`, `create_role`, `delete_role` *(konfirmasi Yes/No)*
+- **Channel & Voice Admin:** `create_channel`, `edit_channel`, `delete_channel` *(konfirmasi Yes/No)*, `move_member_voice`, `voice_moderate_member`
+- **Identitas & Moderasi:** `set_nickname`, `timeout_member`, `unban_member`, `kick_member` *(konfirmasi Yes/No)*, `ban_member` *(konfirmasi Yes/No)*, `purge_messages` *(konfirmasi Yes/No)*
+
+---
+
+## Mekanisme Keamanan
+
+1. **Fail-Closed Admin Gate:** Jika `BOT_ADMIN_USER_IDS` kosong, seluruh 18 tool admin otomatis mati. Tool admin tidak disertakan dalam payload AI untuk member biasa sekaligus ditolak di `executeDiscordTool`.
+2. **Konfirmasi Tombol Interaktif (`Yes` / `No`):** Aksi destruktif (`purge_messages`, `kick_member`, `ban_member`, `delete_role`, `delete_channel`) selalu membuat token sekali pakai (*single-use*, TTL 60 detik) dan hanya dapat ditekan oleh pengirim perintah asli yang merupakan admin bot.
+3. **Hardcoded Cooldown Gambar + Stopwatch:** Setelah `generate_image` atau `edit_image` sukses, user harus menunggu **60 detik** sebelum boleh meminta lagi. Permintaan di masa jeda langsung dijawab dengan pesan hardcoded + stopwatch mundur (tanpa diparafrase AI). Kegagalan provider tidak menghanguskan cooldown.
+4. **Anti-SSRF & Sanitasi File:** URL musik menolak alamat lokal/privat (`127.0.0.1`, `localhost`, IP privat RFC1918, `file://`, dll.). Lampiran hanya diunduh dari CDN Discord HTTPS, dan nama file output disanitasi dari path traversal serta ekstensi eksekusi berbahaya.
+5. **Anti-Ping Massal:** Semua balasan menggunakan `allowedMentions: { parse: [] }` sehingga bot tidak pernah memicu `@everyone`, `@here`, atau role tanpa sengaja.
+
+---
+
+## Persyaratan & Konfigurasi
+
+### Prasyarat
+- **Node.js `>= 22.0.0`** (disarankan v22 LTS)
+- **`ffmpeg`** (dengan dukungan `libopus`) untuk streaming audio musik
+- **`yt-dlp`** (otomatis memakai `./bin/yt-dlp` jika tersedia, atau binary `yt-dlp` sistem / path di `YTDLP_PATH`)
+
+### Variabel `.env`
+| Variabel | Wajib | Keterangan |
+| :--- | :---: | :--- |
+| `DISCORD_TOKEN` | Ya | Token bot dari Discord Developer Portal (aktifkan **Message Content Intent**). |
+| `OPENAI_BASE_URL` | Ya | URL base API OpenAI-compatible (akhiri dengan `/v1`). |
+| `OPENAI_API_KEY` | Ya | API key provider AI. |
+| `OPENAI_MODEL` | Ya | Nama/alias model chat & multimodal yang mendukung tool calling. |
+| `BOT_ADMIN_USER_IDS` | Disarankan | Daftar Discord User ID admin bot (pisahkan koma). Kosong = semua tool admin nonaktif. |
+| `ALLOWED_CHANNEL_IDS` | Opsional | Daftar ID channel tempat bot aktif (pisahkan koma). Kosong = semua channel. |
+| `SYSTEM_PROMPT_FILE` | Opsional | Path file prompt kustom (default: `./prompt.md`). |
+| `BOT_SYSTEM_PROMPT` | Opsional | Fallback prompt jika `prompt.md` tidak ada atau kosong. |
+| `MAX_HISTORY_MESSAGES` | Opsional | Jumlah pesan riwayat per channel di RAM (default: `10`, `0` = mati). |
+| `AI_TIMEOUT_MS` | Opsional | Batas timeout request AI dalam milidetik (default: `60000`). |
+| `OPENAI_IMAGE_BASE_URL` | Opsional | Endpoint khusus image generation/edit jika berbeda dari `OPENAI_BASE_URL`. |
+| `OPENAI_IMAGE_API_KEY` | Opsional | API key khusus image provider jika berbeda dari `OPENAI_API_KEY`. |
+| `OPENAI_IMAGE_MODEL` | Opsional | Nama model khusus gambar jika berbeda dari `OPENAI_MODEL`. |
+| `IMAGE_COOLDOWN_SECONDS` | Opsional | Durasi jeda pembuatan gambar per user dalam detik (default: `60`). |
+| `YTDLP_PATH` / `FFMPEG_PATH` | Opsional | Path manual binary `yt-dlp` / `ffmpeg`. |
+
+---
+
+## Perintah Penting
+
+```bash
+# Install dependensi
+npm install
+
+# Siapkan konfigurasi dan prompt lokal (sekali di awal)
+cp .env.example .env
+cp prompt.example.md prompt.md
+
+# Cek syntax seluruh modul
+npm run check
+
+# Jalankan seluruh unit test
+npm test
+
+# Jalankan bot (mode normal / auto-watch development)
+npm start
+npm run dev
+```
+
+Untuk mengubah kepribadian atau aturan perilaku bot, cukup edit **`prompt.md`** lalu simpan — bot otomatis memuat perubahannya pada chat berikutnya tanpa perlu restart. (`prompt.md` sudah masuk `.gitignore`, jadi tidak akan ikut ter-commit ke repository.)

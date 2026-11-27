@@ -1,0 +1,110 @@
+# Changelog — Aisyah Discord AI Bot
+
+Seluruh catatan perubahan penting pada proyek **Aisyah Discord AI Chatbot** didokumentasikan di file ini berdasarkan riwayat pembaruan aktual.
+
+---
+
+## [2026-11-27]
+
+### v1.6.1 — Template `prompt.example.md` & Dokumentasi Proyek
+**Tanggal:** 27 November 2026
+- **Added (`prompt.example.md`, `README.md`, `Changelog.md`):**
+  - Menambahkan `prompt.example.md` sebagai template contoh system prompt yang aman di-commit ke repository.
+  - Menambahkan `README.md` (arsitektur, struktur file, hak akses, keamanan, konfigurasi) dan `Changelog.md` (riwayat perubahan).
+- **Changed (`.gitignore`):**
+  - Memasukkan `prompt.md` ke `.gitignore` agar kustomisasi prompt lokal tidak ikut ter-commit ke repository.
+
+### v1.6.0 — Kemampuan Multimodal, Pembaca/Editor File, & Siap Generate/Edit Gambar + Cooldown Stopwatch
+**Tanggal:** 27 November 2026
+- **Added (Multimodal & Dokumen — `src/utils/attachments.js`, `src/ai.js`, `src/index.js`):**
+  - Dukungan membaca lampiran gambar (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, maks 4 gambar / 8 MB per gambar) langsung maupun dari pesan yang di-reply, dikirim dalam format base64 `image_url` ke model multimodal.
+  - Dukungan membaca berbagai jenis file dokumen dan kode (maks 4 file / 5 MB, teks diekstrak hingga 15.000 karakter): `.pdf` (`unpdf`), `.docx` (`mammoth`), `.doc` (fallback ekstraksi string), serta `.md`, `.txt`, `.json`, `.csv`, `.svg`, dan file kode/teks ekstensi apa pun.
+  - Tool publik **`send_file`** untuk mengedit atau membuat file baru (teks/kode maupun `.docx` via `docx`) lalu mengirimkannya kembali ke Discord sebagai lampiran.
+  - Deteksi otomatis saat user men-tag bot hanya dengan lampiran gambar/file tanpa teks.
+- **Added (Pembuatan & Edit Gambar — `src/ai/images.js`, `src/tools/imageCooldown.js`, `src/config.js`):**
+  - Tool publik **`generate_image`** dan **`edit_image`** dengan dukungan `/v1/images/generations`, `/v1/images/edits`, serta fallback otomatis ke `/v1/chat/completions` multimodal.
+  - Variabel `.env` opsional `OPENAI_IMAGE_BASE_URL`, `OPENAI_IMAGE_API_KEY`, `OPENAI_IMAGE_MODEL`, dan `IMAGE_COOLDOWN_SECONDS`.
+- **Security (Cooldown Hardcoded & Pengaman Lampiran):**
+  - Cooldown wajib **60 detik (1 menit)** per user yang baru mulai berjalan setelah generate/edit gambar selesai sukses (kegagalan API tidak menghanguskan cooldown).
+  - Respons penolakan saat cooldown bersifat **hardcoded** (memotong loop LLM agar teks tidak diubah AI) disertai **stopwatch mundur** (`<t:UNIX:R>` + pembaruan sisa detik berkala hingga otomatis berubah menjadi status siap).
+  - Validasi URL lampiran hanya dari domain CDN Discord (`https://`) serta sanitasi nama file output dan pemblokiran ekstensi eksekusi berbahaya.
+- **Updated (`prompt.md`, `package.json`, `test/discord.test.js`):**
+  - Menambahkan panduan membaca/mengedit file dan gambar ke `prompt.md`.
+  - Menambah 4 unit test baru (total **20/20** test lulus).
+
+---
+
+### v1.5.0 — Pemutar Musik Voice Channel Lengkap (`yt-dlp` + `ffmpeg`) & Akses Publik Voice
+**Tanggal:** 27 November 2026
+- **Added (Sistem Musik — `src/music/player.js`, `./bin/yt-dlp`):**
+  - Menambahkan 8 tool musik publik untuk seluruh member: `play_music`, `pause_music`, `resume_music`, `skip_music`, `stop_music`, `get_music_queue`, `set_music_volume` (`0–150%`), dan `set_music_loop` (`off` / `track` / `queue`).
+  - Integrasi streaming `yt-dlp` (`2026.11.23`) ke `ffmpeg` (`s16le` 48kHz stereo) + `opusscript` untuk kontrol volume *live*, antrean hingga 50 lagu, dan dukungan import playlist (maks 10 lagu).
+  - Tombol kontrol musik interaktif langsung di bawah pesan Discord (`⏸️ Pause/Resume`, `⏭️ Skip`, `⏹️ Stop`, `🔁 Loop`, `📜 Queue`).
+  - Pembersihan otomatis child process `yt-dlp` dan `ffmpeg` saat skip, stop, keluar voice, atau shutdown.
+- **Changed (Hak Akses Voice Publik — `src/tools/discordTools.js`, `src/ai.js`, `prompt.md`):**
+  - Membuka akses `join_voice_channel` dan `leave_voice_channel` untuk seluruh member server (sebelumnya hanya admin bot).
+- **Security:**
+  - Member biasa tidak bisa memanggil bot ke atau mengeluarkan bot dari voice channel privat yang tidak memiliki izin `View Channel` + `Connect`.
+  - Kontrol musik (pause, skip, stop, volume, loop) mewajibkan member berada di voice channel yang sama dengan bot (kecuali `BOT_ADMIN_USER_IDS`).
+  - Validasi anti-SSRF pada input URL musik (menolak `file://`, `localhost`, `127.0.0.1`, dan rentang IP privat) serta prefix `ytsearch1:` untuk query teks.
+- **Updated (`test/discord.test.js`):**
+  - Menambah unit test akses voice publik/privat, SSRF musik, kontrol tombol, dan alur lengkap queue/volume/loop/skip/stop (**16/16** test lulus).
+
+---
+
+### v1.4.0 — Koneksi Voice Bot (`@discordjs/voice`) & External Live-Reload `prompt.md`
+**Tanggal:** 27 November 2026
+- **Added (`src/tools/discordTools.js`, `src/index.js`):**
+  - Integrasi `@discordjs/voice` (`0.19.2`) + `@snazzah/davey` untuk enkripsi voice DAVE Discord.
+  - Tool `join_voice_channel` (otomatis mengikuti voice channel pengirim jika berkata `"masuk voice sini"`) dan `leave_voice_channel`.
+  - Pemutusan koneksi voice bersih saat sinyal `SIGINT` / `SIGTERM`.
+- **Added (`prompt.md`, `src/utils/prompt.js`, `src/config.js`):**
+  - Memindahkan seluruh system prompt (identitas, gaya bahasa, dan aturan operasional tool) dari kode `src/ai.js` ke file terpisah **`prompt.md`** agar mudah diedit langsung oleh pemilik bot.
+  - Loader prompt otomatis mendeteksi perubahan `prompt.md` (*auto-reload* tanpa restart proses bot) dengan fallback ke `BOT_SYSTEM_PROMPT`.
+- **Updated (`test/discord.test.js`):**
+  - Menambah unit test `join_voice_channel`, `leave_voice_channel`, dan `createPromptLoader` (**13/13** test lulus).
+
+---
+
+### v1.3.0 — Konfirmasi Tombol Interaktif `Yes / No` untuk Aksi Destruktif
+**Tanggal:** 27 November 2026
+- **Added (`src/tools/confirmations.js`, `src/index.js`, `src/tools/discordTools.js`):**
+  - Mengunci 5 aksi destruktif/permanen (`purge_messages`, `kick_member`, `ban_member`, `delete_role`, `delete_channel`) agar selalu meminta konfirmasi tombol **`✅ Yes`** / **`❌ No`** sebelum dieksekusi.
+  - Validasi *pre-flight* (izin bot, target valid, hierarki role) tetap dijalankan sebelum tombol dikirim.
+  - Pengaman tombol: hanya pengirim perintah asli yang terdaftar di `BOT_ADMIN_USER_IDS` yang bisa menekan tombol, sekali pakai (*single-use*), dan otomatis kedaluwarsa setelah 60 detik.
+  - `purge_messages` otomatis mengecualikan pesan perintah dan pesan tombol konfirmasi agar laporan hasil hapus tetap utuh.
+- **Updated (`test/discord.test.js`):**
+  - Menambah unit test token konfirmasi (hak akses, single-use, expiry) dan uji `purge_messages` tidak mengeksekusi sebelum `confirmed: true` (**11/11** test lulus).
+
+---
+
+### v1.2.0 — Perluasan Tool Administrasi Server Lengkap (18 Tool) & Deteksi Mention Role/Channel
+**Tanggal:** 27 November 2026
+- **Added (`src/tools/discordTools.js`):**
+  - Menambah 11 tool administrasi baru: `list_roles`, `list_channels`, `update_member_roles`, `create_role`, `delete_role`, `move_member_voice`, `voice_moderate_member`, `create_channel`, `edit_channel`, `delete_channel`, dan `set_nickname`.
+- **Changed (`src/index.js`, `src/utils/discord.js`, `src/ai.js`):**
+  - Menambahkan intent `GatewayIntentBits.GuildVoiceStates`.
+  - Menambahkan ekstraksi mention role (`<@&id>`) dan mention channel (`<#id>`) ke konteks prompt AI.
+  - Menambahkan log diagnostik di terminal saat mention diabaikan karena filter `ALLOWED_CHANNEL_IDS` atau ketika user salah men-tag Role bot alih-alih akun App bot.
+- **Updated (`test/discord.test.js`):**
+  - Menambah unit test parser ID role/channel, validasi warna hex role, hierarki `update_member_roles`, dan `move_member_voice` (**9/9** test lulus).
+
+---
+
+### v1.1.0 — Dukungan Tool Calling Awal & Pengaman `BOT_ADMIN_USER_IDS`
+**Tanggal:** 27 November 2026
+- **Added (`src/tools/discordTools.js`, `src/ai.js`, `src/config.js`):**
+  - Menambahkan 7 tool awal Discord: `get_server_info`, `get_member_info`, `kick_member`, `timeout_member`, `ban_member`, `unban_member`, dan `purge_messages`.
+  - Menerapkan sistem keamanan *fail-closed* berbasis `BOT_ADMIN_USER_IDS` dan guard target moderasi (mencegah aksi ke diri sendiri, bot sendiri, atau Owner server).
+  - Menambahkan dukungan konteks pesan yang di-reply (`fetchReference`) serta daftar mention user di `src/index.js`.
+- **Added (`test/discord.test.js`):**
+  - Menambahkan unit test awal untuk utilitas Discord, `isBotAdmin`, `validateModerationTarget`, dan penolakan tool non-admin (**7/7** test lulus).
+
+---
+
+### v1.0.0 — Inisialisasi Bot Discord AI Dasar
+**Tanggal:** 27 November 2026
+- **Added:**
+  - Struktur proyek Node.js ESM (`package.json`, `src/index.js`, `src/config.js`, `src/ai.js`, `src/utils/discord.js`, `.env.example`, `.gitignore`, `ecosystem.config.cjs`).
+  - Koneksi Discord Gateway (`Guilds`, `GuildMessages`, `MessageContent`) yang merespons `@mention` dengan indikator mengetik dan pemecah pesan 2.000 karakter (menjaga code block tetap tertutup).
+  - Integrasi API OpenAI-compatible dengan riwayat obrolan per channel berbasis LRU di RAM (`MAX_HISTORY_MESSAGES`).

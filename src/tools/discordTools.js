@@ -1,0 +1,2563 @@
+import { ChannelType, PermissionFlagsBits } from 'discord.js';
+import {
+  entersState,
+  getVoiceConnection,
+  joinVoiceChannel,
+  VoiceConnectionStatus,
+} from '@discordjs/voice';
+import { createPendingConfirmation } from './confirmations.js';
+import { acquireImageSlot, completeImageSlot, getImageCooldownMs } from './imageCooldown.js';
+import { editImageWithProvider, generateImageWithProvider } from '../ai/images.js';
+import {
+  buildDocxBufferFromText,
+  MAX_OUTPUT_FILE_BYTES,
+  sanitizeOutputFilename,
+} from '../utils/attachments.js';
+import {
+  checkVoiceControlPermission,
+  getMusicQueueState,
+  pauseMusicInGuild,
+  playMusicInGuild,
+  resumeMusicInGuild,
+  setMusicLoopInGuild,
+  setMusicVolumeInGuild,
+  skipMusicInGuild,
+  stopMusicPlayback,
+} from '../music/player.js';
+
+const defaultVoiceApi = {
+  joinVoiceChannel,
+  getVoiceConnection,
+  entersState,
+  VoiceConnectionStatus,
+};
+
+export const PUBLIC_TOOL_NAMES = new Set([
+  'join_voice_channel',
+  'leave_voice_channel',
+  'play_music',
+  'pause_music',
+  'resume_music',
+  'skip_music',
+  'stop_music',
+  'get_music_queue',
+  'set_music_volume',
+  'set_music_loop',
+  'send_file',
+  'generate_image',
+  'edit_image',
+]);
+
+export const discordTools = [
+  {
+    type: 'function',
+    function: {
+      name: 'get_server_info',
+      description:
+        'Mengambil informasi server Discord saat ini (nama server, jumlah member, role tertinggi bot, dan izin yang dimiliki bot).',
+      parameters: {
+        type: 'object',
+        properties: {},
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_member_info',
+      description:
+        'Mengambil detail member Discord berdasarkan user_id, mention, atau username/display name (termasuk role dan status voice).',
+      parameters: {
+        type: 'object',
+        properties: {
+          target: {
+            type: 'string',
+            description: 'User ID Discord (angka) atau username/nama tampilan member.',
+          },
+        },
+        required: ['target'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_roles',
+      description:
+        'Mengambil daftar semua role yang ada di server Discord beserta ID, posisi hierarki, dan apakah bot bisa mengelolanya.',
+      parameters: {
+        type: 'object',
+        properties: {},
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_channels',
+      description:
+        'Mengambil daftar semua channel dan kategori di server Discord (text, voice, category, stage, forum, announcement).',
+      parameters: {
+        type: 'object',
+        properties: {
+          type: {
+            type: 'string',
+            enum: ['all', 'text', 'voice', 'category', 'announcement', 'stage', 'forum'],
+            description: 'Opsional: filter tipe channel (default: all).',
+          },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'update_member_roles',
+      description:
+        'Menambah dan/atau melepas role pada seorang member Discord (bisa untuk assign role baru, mencabut role, atau memindahkan role).',
+      parameters: {
+        type: 'object',
+        properties: {
+          target: {
+            type: 'string',
+            description: 'User ID Discord, mention, atau username/nama tampilan member.',
+          },
+          add_roles: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Daftar nama role atau role ID yang ingin ditambahkan ke member.',
+          },
+          remove_roles: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Daftar nama role atau role ID yang ingin dilepas dari member.',
+          },
+          reason: {
+            type: 'string',
+            description: 'Alasan perubahan role (tercatat di Audit Log Discord).',
+          },
+        },
+        required: ['target'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'create_role',
+      description: 'Membuat role baru di server Discord.',
+      parameters: {
+        type: 'object',
+        properties: {
+          name: {
+            type: 'string',
+            description: 'Nama role baru.',
+          },
+          color: {
+            type: 'string',
+            description: 'Opsional: warna hex role, misalnya "#3498DB".',
+          },
+          hoist: {
+            type: 'boolean',
+            description:
+              'Opsional: apakah member dengan role ini ditampilkan terpisah di daftar member (default false).',
+          },
+          mentionable: {
+            type: 'boolean',
+            description: 'Opsional: apakah role ini boleh di-mention semua member (default false).',
+          },
+          reason: {
+            type: 'string',
+            description: 'Alasan pembuatan role (tercatat di Audit Log Discord).',
+          },
+        },
+        required: ['name'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'delete_role',
+      description: 'Menghapus role tertentu dari server Discord.',
+      parameters: {
+        type: 'object',
+        properties: {
+          target: {
+            type: 'string',
+            description: 'Role ID atau nama role yang akan dihapus.',
+          },
+          reason: {
+            type: 'string',
+            description: 'Alasan penghapusan role (tercatat di Audit Log Discord).',
+          },
+        },
+        required: ['target'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'join_voice_channel',
+      description:
+        'Memasukkan bot sendiri ke dalam voice/stage channel. Jika parameter channel dikosongkan atau user berkata "masuk sini"/"voice sini", otomatis masuk ke voice channel tempat user pengirim sedang berada.',
+      parameters: {
+        type: 'object',
+        properties: {
+          channel: {
+            type: 'string',
+            description:
+              'Opsional: nama atau ID voice/stage channel tujuan. Kosongkan jika ingin masuk ke voice channel tempat pengirim berada.',
+          },
+          self_deaf: {
+            type: 'boolean',
+            description: 'Opsional: apakah bot self-deafen saat masuk voice (default true).',
+          },
+          self_mute: {
+            type: 'boolean',
+            description: 'Opsional: apakah bot self-mute saat masuk voice (default false).',
+          },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'leave_voice_channel',
+      description:
+        'Mengeluarkan bot sendiri dari voice atau stage channel yang sedang dimasukinya di server ini.',
+      parameters: {
+        type: 'object',
+        properties: {},
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'play_music',
+      description:
+        'Memutar musik dari judul lagu atau URL (YouTube, SoundCloud, atau link audio). Otomatis masuk ke voice channel pengirim atau menambahkan ke antrean jika sedang memutar lagu lain.',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: {
+            type: 'string',
+            description: 'Judul lagu/artis yang dicari atau URL lagu/playlist.',
+          },
+          volume: {
+            type: 'integer',
+            description: 'Opsional: atur volume awal 0 sampai 150 (default 100).',
+          },
+        },
+        required: ['query'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'pause_music',
+      description: 'Menjeda sementara (pause) lagu yang sedang diputar.',
+      parameters: {
+        type: 'object',
+        properties: {},
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'resume_music',
+      description: 'Melanjutkan lagu yang sedang di-pause.',
+      parameters: {
+        type: 'object',
+        properties: {},
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'skip_music',
+      description: 'Melewati (skip) lagu yang sedang diputar menuju lagu berikutnya di antrean.',
+      parameters: {
+        type: 'object',
+        properties: {},
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'stop_music',
+      description: 'Menghentikan musik dan membersihkan seluruh antrean lagu.',
+      parameters: {
+        type: 'object',
+        properties: {
+          leave_voice: {
+            type: 'boolean',
+            description: 'Opsional: true jika sekaligus mengeluarkan bot dari voice channel (default false).',
+          },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_music_queue',
+      description: 'Melihat lagu yang sedang diputar, status volume/loop, dan daftar antrean lagu.',
+      parameters: {
+        type: 'object',
+        properties: {},
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'set_music_volume',
+      description: 'Mengatur volume musik secara langsung (0 sampai 150 persen).',
+      parameters: {
+        type: 'object',
+        properties: {
+          volume: {
+            type: 'integer',
+            description: 'Tingkat volume dalam persen (0 sampai 150, normalnya 50–100).',
+          },
+        },
+        required: ['volume'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'set_music_loop',
+      description: 'Mengatur mode pengulangan (loop) musik: off, track (ulang 1 lagu), atau queue (ulang seluruh antrean).',
+      parameters: {
+        type: 'object',
+        properties: {
+          mode: {
+            type: 'string',
+            enum: ['off', 'track', 'queue'],
+            description: 'Mode loop: off, track, atau queue.',
+          },
+        },
+        required: ['mode'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'send_file',
+      description:
+        'Membuat file baru atau mengirim ulang file hasil edit (md, txt, json, csv, kode, html, docx, atau ekstensi teks lainnya) sebagai lampiran di Discord.',
+      parameters: {
+        type: 'object',
+        properties: {
+          filename: {
+            type: 'string',
+            description:
+              'Nama file beserta ekstensinya (contoh: "hasil-edit.md", "script.js", "laporan.docx").',
+          },
+          content: {
+            type: 'string',
+            description: 'Isi lengkap file yang sudah dibuat atau diedit.',
+          },
+          format: {
+            type: 'string',
+            enum: ['auto', 'text', 'docx'],
+            description:
+              'Opsional: gunakan "docx" untuk dokumen Word atau "auto" untuk mendeteksi dari ekstensi filename (default: auto).',
+          },
+        },
+        required: ['filename', 'content'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'generate_image',
+      description:
+        'Membuat gambar baru menggunakan AI berdasarkan deskripsi/prompt teks lalu mengirimkannya ke Discord (terkena jeda cooldown 1 menit per user setelah selesai).',
+      parameters: {
+        type: 'object',
+        properties: {
+          prompt: {
+            type: 'string',
+            description: 'Deskripsi visual lengkap gambar yang ingin dibuat.',
+          },
+          size: {
+            type: 'string',
+            enum: ['1024x1024', '1024x1536', '1536x1024', 'auto'],
+            description: 'Opsional: rasio/ukuran gambar (default: 1024x1024).',
+          },
+        },
+        required: ['prompt'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'edit_image',
+      description:
+        'Mengedit gambar yang dilampirkan user di pesan atau di pesan yang di-reply berdasarkan instruksi perubahan (terkena jeda cooldown 1 menit per user setelah selesai).',
+      parameters: {
+        type: 'object',
+        properties: {
+          prompt: {
+            type: 'string',
+            description: 'Instruksi perubahan yang ingin diterapkan pada gambar.',
+          },
+          attachment_index: {
+            type: 'integer',
+            description: 'Opsional: indeks gambar lampiran yang akan diedit (default 0 untuk gambar pertama).',
+          },
+        },
+        required: ['prompt'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'move_member_voice',
+      description:
+        'Memindahkan member yang sedang berada di voice/stage channel ke voice/stage channel lain, atau memutus koneksinya dari voice.',
+      parameters: {
+        type: 'object',
+        properties: {
+          target: {
+            type: 'string',
+            description: 'User ID Discord, mention, atau username/nama tampilan member.',
+          },
+          channel: {
+            type: ['string', 'null'],
+            description:
+              'Nama atau ID voice/stage channel tujuan. Isi "disconnect" atau null untuk mengeluarkan member dari voice channel.',
+          },
+          reason: {
+            type: 'string',
+            description: 'Alasan pemindahan/disconnect voice (tercatat di Audit Log Discord).',
+          },
+        },
+        required: ['target', 'channel'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'voice_moderate_member',
+      description:
+        'Mengatur server mute atau server deafen terhadap member yang sedang berada di voice channel.',
+      parameters: {
+        type: 'object',
+        properties: {
+          target: {
+            type: 'string',
+            description: 'User ID Discord, mention, atau username/nama tampilan member.',
+          },
+          server_mute: {
+            type: 'boolean',
+            description: 'true untuk server mute, false untuk unmute.',
+          },
+          server_deafen: {
+            type: 'boolean',
+            description: 'true untuk server deafen, false untuk undeafen.',
+          },
+          reason: {
+            type: 'string',
+            description: 'Alasan aksi voice moderation (tercatat di Audit Log Discord).',
+          },
+        },
+        required: ['target'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'create_channel',
+      description: 'Membuat channel atau kategori baru di server Discord.',
+      parameters: {
+        type: 'object',
+        properties: {
+          name: {
+            type: 'string',
+            description: 'Nama channel atau kategori baru.',
+          },
+          type: {
+            type: 'string',
+            enum: ['text', 'voice', 'category', 'announcement', 'stage', 'forum'],
+            description: 'Tipe channel yang dibuat (default: text).',
+          },
+          category: {
+            type: 'string',
+            description:
+              'Opsional: nama atau ID kategori induk tempat channel diletakkan (tidak berlaku jika type=category).',
+          },
+          topic: {
+            type: 'string',
+            description: 'Opsional: deskripsi/topik channel (untuk text/announcement/forum).',
+          },
+          slowmode_seconds: {
+            type: 'integer',
+            description: 'Opsional: jeda slowmode dalam detik (0 sampai 21600).',
+          },
+          reason: {
+            type: 'string',
+            description: 'Alasan pembuatan channel (tercatat di Audit Log Discord).',
+          },
+        },
+        required: ['name'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'edit_channel',
+      description:
+        'Mengubah pengaturan channel atau kategori (nama, topik, slowmode, atau memindahkan channel ke kategori tertentu).',
+      parameters: {
+        type: 'object',
+        properties: {
+          target: {
+            type: 'string',
+            description: 'Channel ID, mention <#id>, atau nama channel yang akan diubah.',
+          },
+          name: {
+            type: 'string',
+            description: 'Opsional: nama baru channel.',
+          },
+          topic: {
+            type: 'string',
+            description: 'Opsional: topik/deskripsi baru channel (isi "" untuk menghapus topik).',
+          },
+          category: {
+            type: ['string', 'null'],
+            description:
+              'Opsional: nama/ID kategori baru, atau "none"/null untuk mengeluarkan channel dari kategori.',
+          },
+          slowmode_seconds: {
+            type: 'integer',
+            description: 'Opsional: slowmode baru dalam detik (0 sampai 21600).',
+          },
+          reason: {
+            type: 'string',
+            description: 'Alasan perubahan channel (tercatat di Audit Log Discord).',
+          },
+        },
+        required: ['target'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'delete_channel',
+      description: 'Menghapus channel atau kategori tertentu dari server Discord.',
+      parameters: {
+        type: 'object',
+        properties: {
+          target: {
+            type: 'string',
+            description: 'Channel ID, mention <#id>, atau nama channel yang akan dihapus.',
+          },
+          reason: {
+            type: 'string',
+            description: 'Alasan penghapusan channel (tercatat di Audit Log Discord).',
+          },
+        },
+        required: ['target'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'set_nickname',
+      description:
+        'Mengubah atau menghapus (reset) nickname seorang member di server Discord.',
+      parameters: {
+        type: 'object',
+        properties: {
+          target: {
+            type: 'string',
+            description: 'User ID Discord, mention, atau username/nama tampilan member.',
+          },
+          nickname: {
+            type: ['string', 'null'],
+            description:
+              'Nickname baru (maksimal 32 karakter). Isi string kosong "" atau null untuk mereset ke username asli.',
+          },
+          reason: {
+            type: 'string',
+            description: 'Alasan perubahan nickname (tercatat di Audit Log Discord).',
+          },
+        },
+        required: ['target'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'kick_member',
+      description: 'Mengeluarkan (kick) seorang member dari server Discord.',
+      parameters: {
+        type: 'object',
+        properties: {
+          target: {
+            type: 'string',
+            description: 'User ID Discord atau username/nama tampilan member yang akan di-kick.',
+          },
+          reason: {
+            type: 'string',
+            description: 'Alasan kick (akan tercatat di Audit Log Discord).',
+          },
+        },
+        required: ['target'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'timeout_member',
+      description:
+        'Membisukan sementara (timeout) seorang member selama durasi menit tertentu, atau 0 menit untuk mencabut timeout.',
+      parameters: {
+        type: 'object',
+        properties: {
+          target: {
+            type: 'string',
+            description: 'User ID Discord atau username/nama tampilan member.',
+          },
+          duration_minutes: {
+            type: 'integer',
+            description:
+              'Durasi timeout dalam menit (1 sampai 40320 = 28 hari). Isi 0 untuk melepas timeout.',
+          },
+          reason: {
+            type: 'string',
+            description: 'Alasan timeout (akan tercatat di Audit Log Discord).',
+          },
+        },
+        required: ['target', 'duration_minutes'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'ban_member',
+      description: 'Memblokir (ban) seorang member secara permanen dari server Discord.',
+      parameters: {
+        type: 'object',
+        properties: {
+          target: {
+            type: 'string',
+            description: 'User ID Discord atau username/nama tampilan member yang akan di-ban.',
+          },
+          reason: {
+            type: 'string',
+            description: 'Alasan ban (akan tercatat di Audit Log Discord).',
+          },
+          delete_message_days: {
+            type: 'integer',
+            description:
+              'Jumlah hari riwayat pesan member yang ikut dihapus saat ban (0 sampai 7, default 0).',
+          },
+        },
+        required: ['target'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'unban_member',
+      description: 'Mencabut blokir (unban) user yang sebelumnya di-ban dari server Discord.',
+      parameters: {
+        type: 'object',
+        properties: {
+          target: {
+            type: 'string',
+            description: 'User ID Discord atau username akun yang sedang di-ban.',
+          },
+          reason: {
+            type: 'string',
+            description: 'Alasan unban (akan tercatat di Audit Log Discord).',
+          },
+        },
+        required: ['target'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'purge_messages',
+      description:
+        'Menghapus beberapa pesan terbaru di channel saat ini (maksimal 100 pesan, pesan berusia lebih dari 14 hari dilewati oleh Discord).',
+      parameters: {
+        type: 'object',
+        properties: {
+          count: {
+            type: 'integer',
+            description: 'Jumlah pesan terbaru yang akan dihapus (1 sampai 100).',
+          },
+          target: {
+            type: 'string',
+            description:
+              'Opsional: jika diisi user_id atau username, hanya menghapus pesan milik user tersebut.',
+          },
+        },
+        required: ['count'],
+      },
+    },
+  },
+];
+
+export function isBotAdmin(userId, botAdminUserIds) {
+  if (!userId || !botAdminUserIds || botAdminUserIds.size === 0) {
+    return false;
+  }
+  return botAdminUserIds.has(String(userId));
+}
+
+export function parseSnowflakeId(input) {
+  const cleaned = String(input || '').trim();
+  const mentionMatch = cleaned.match(/^<@!?(\d{17,20})>$/);
+  if (mentionMatch) return mentionMatch[1];
+  if (/^\d{17,20}$/.test(cleaned)) return cleaned;
+  return null;
+}
+
+export function parseRoleId(input) {
+  const cleaned = String(input || '').trim();
+  const mentionMatch = cleaned.match(/^<@&(\d{17,20})>$/);
+  if (mentionMatch) return mentionMatch[1];
+  if (/^\d{17,20}$/.test(cleaned)) return cleaned;
+  return null;
+}
+
+export function parseChannelId(input) {
+  const cleaned = String(input || '').trim();
+  const mentionMatch = cleaned.match(/^<#(\d{17,20})>$/);
+  if (mentionMatch) return mentionMatch[1];
+  if (/^\d{17,20}$/.test(cleaned)) return cleaned;
+  return null;
+}
+
+export function normalizeRoleColor(input) {
+  if (input === undefined || input === null || String(input).trim() === '') {
+    return { hex: null };
+  }
+  const raw = String(input).trim();
+  if (!/^#?[0-9a-fA-F]{6}$/.test(raw)) {
+    return {
+      error: `Format warna "${raw}" tidak valid. Gunakan format hex 6 digit seperti "#3498DB".`,
+    };
+  }
+  return { hex: `#${raw.replace(/^#/, '').toUpperCase()}` };
+}
+
+export function validateModerationTarget({ targetId, invokerId, botUserId, guildOwnerId }) {
+  if (!targetId) {
+    return 'Target user ID tidak valid.';
+  }
+  if (targetId === botUserId) {
+    return 'Aku tidak bisa menjalankan aksi moderasi terhadap diriku sendiri.';
+  }
+  if (targetId === invokerId) {
+    return 'Aksi dibatalkan karena targetnya adalah akun kamu sendiri.';
+  }
+  if (guildOwnerId && targetId === guildOwnerId) {
+    return 'Aksi tidak bisa dilakukan terhadap Owner server.';
+  }
+  return null;
+}
+
+function normalizeStringArray(value) {
+  if (Array.isArray(value)) {
+    return value.map((item) => String(item || '').trim()).filter(Boolean);
+  }
+  if (typeof value === 'string' && value.trim()) {
+    return [value.trim()];
+  }
+  return [];
+}
+
+function formatChannelType(type) {
+  switch (type) {
+    case ChannelType.GuildText:
+      return 'text';
+    case ChannelType.GuildVoice:
+      return 'voice';
+    case ChannelType.GuildCategory:
+      return 'category';
+    case ChannelType.GuildAnnouncement:
+      return 'announcement';
+    case ChannelType.GuildStageVoice:
+      return 'stage';
+    case ChannelType.GuildForum:
+      return 'forum';
+    case ChannelType.GuildMedia:
+      return 'media';
+    default:
+      return String(type);
+  }
+}
+
+function parseChannelTypeInput(typeInput) {
+  switch (String(typeInput || 'text').trim().toLowerCase()) {
+    case 'text':
+      return ChannelType.GuildText;
+    case 'voice':
+      return ChannelType.GuildVoice;
+    case 'category':
+      return ChannelType.GuildCategory;
+    case 'announcement':
+      return ChannelType.GuildAnnouncement;
+    case 'stage':
+      return ChannelType.GuildStageVoice;
+    case 'forum':
+      return ChannelType.GuildForum;
+    default:
+      return null;
+  }
+}
+
+async function resolveGuildMember(guild, targetInput) {
+  const raw = String(targetInput || '').trim();
+  if (!raw) {
+    return { error: 'Target member belum disebutkan.' };
+  }
+
+  const snowflakeId = parseSnowflakeId(raw);
+  if (snowflakeId) {
+    try {
+      const member = await guild.members.fetch(snowflakeId);
+      return { member };
+    } catch {
+      return { error: `Member dengan ID ${snowflakeId} tidak ditemukan di server ini.` };
+    }
+  }
+
+  const query = raw.replace(/^@/, '').trim();
+  if (!query) {
+    return { error: 'Nama target member tidak valid.' };
+  }
+
+  try {
+    const found = await guild.members.search({ query, limit: 5 });
+    if (found.size === 0) {
+      return { error: `Member "${query}" tidak ditemukan di server ini.` };
+    }
+
+    const normalized = query.toLowerCase();
+    const exactMatches = found.filter((m) => {
+      const candidates = [m.user.username, m.user.globalName, m.displayName]
+        .filter(Boolean)
+        .map((v) => v.toLowerCase());
+      return candidates.includes(normalized);
+    });
+
+    if (exactMatches.size === 1) {
+      return { member: exactMatches.first() };
+    }
+
+    if (found.size === 1) {
+      return { member: found.first() };
+    }
+
+    return {
+      error: `Ditemukan beberapa member yang mirip dengan "${query}". Tolong sebutkan @mention atau user_id pastinya.`,
+      candidates: [...found.values()].map((m) => ({
+        user_id: m.id,
+        username: m.user.username,
+        display_name: m.displayName,
+      })),
+    };
+  } catch (err) {
+    return { error: `Gagal mencari member "${query}": ${err?.message || 'error tidak diketahui'}` };
+  }
+}
+
+async function resolveGuildRole(guild, targetInput) {
+  const raw = String(targetInput || '').trim();
+  if (!raw) {
+    return { error: 'Nama atau ID role belum disebutkan.' };
+  }
+
+  const roles = await guild.roles.fetch();
+  const roleId = parseRoleId(raw);
+  if (roleId) {
+    const role = roles.get(roleId);
+    if (!role) {
+      return { error: `Role dengan ID ${roleId} tidak ditemukan di server ini.` };
+    }
+    return { role };
+  }
+
+  const normalized = raw.replace(/^@/, '').trim().toLowerCase();
+  if (!normalized) {
+    return { error: 'Nama role tidak valid.' };
+  }
+
+  const allRoles = [...roles.values()].filter((role) => role.id !== guild.id);
+  const exactMatches = allRoles.filter((role) => role.name.toLowerCase() === normalized);
+  if (exactMatches.length === 1) {
+    return { role: exactMatches[0] };
+  }
+  if (exactMatches.length > 1) {
+    return {
+      error: `Ditemukan lebih dari satu role bernama "${raw}". Gunakan role_id pastinya.`,
+      candidates: exactMatches.map((r) => ({ role_id: r.id, name: r.name })),
+    };
+  }
+
+  const partialMatches = allRoles.filter((role) => role.name.toLowerCase().includes(normalized));
+  if (partialMatches.length === 1) {
+    return { role: partialMatches[0] };
+  }
+  if (partialMatches.length > 1) {
+    return {
+      error: `Ditemukan beberapa role yang mirip dengan "${raw}". Sebutkan nama persis atau role_id-nya.`,
+      candidates: partialMatches.slice(0, 10).map((r) => ({ role_id: r.id, name: r.name })),
+    };
+  }
+
+  return { error: `Role "${raw}" tidak ditemukan di server ini.` };
+}
+
+async function resolveGuildChannel(guild, targetInput, allowedTypes = null, filterFn = null) {
+  const raw = String(targetInput || '').trim();
+  if (!raw) {
+    return { error: 'Nama atau ID channel belum disebutkan.' };
+  }
+
+  const channels = await guild.channels.fetch();
+  const channelId = parseChannelId(raw);
+  if (channelId) {
+    const ch = channels.get(channelId);
+    if (!ch || (filterFn && !filterFn(ch))) {
+      return { error: `Channel dengan ID ${channelId} tidak ditemukan atau tidak bisa diakses.` };
+    }
+    if (allowedTypes && !allowedTypes.includes(ch.type)) {
+      return {
+        error: `Channel #${ch.name} bertipe "${formatChannelType(ch.type)}", bukan tipe yang diharapkan.`,
+      };
+    }
+    return { channel: ch };
+  }
+
+  const normalized = raw.replace(/^#/, '').trim().toLowerCase();
+  const hyphenated = normalized.replace(/\s+/g, '-');
+  if (!normalized) {
+    return { error: 'Nama channel tidak valid.' };
+  }
+
+  const candidates = [...channels.values()].filter(
+    (ch) => ch && (!allowedTypes || allowedTypes.includes(ch.type)) && (!filterFn || filterFn(ch))
+  );
+
+  const exactMatches = candidates.filter((ch) => {
+    const lowerName = ch.name.toLowerCase();
+    return lowerName === normalized || lowerName === hyphenated;
+  });
+
+  if (exactMatches.length === 1) {
+    return { channel: exactMatches[0] };
+  }
+  if (exactMatches.length > 1) {
+    return {
+      error: `Ditemukan beberapa channel bernama "${raw}". Gunakan channel_id pastinya.`,
+      candidates: exactMatches.map((c) => ({
+        channel_id: c.id,
+        name: c.name,
+        type: formatChannelType(c.type),
+        category: c.parent?.name || null,
+      })),
+    };
+  }
+
+  const partialMatches = candidates.filter((ch) => {
+    const lowerName = ch.name.toLowerCase();
+    return lowerName.includes(normalized) || lowerName.includes(hyphenated);
+  });
+
+  if (partialMatches.length === 1) {
+    return { channel: partialMatches[0] };
+  }
+  if (partialMatches.length > 1) {
+    return {
+      error: `Ditemukan beberapa channel yang mirip dengan "${raw}". Sebutkan nama persis atau channel_id-nya.`,
+      candidates: partialMatches.slice(0, 10).map((c) => ({
+        channel_id: c.id,
+        name: c.name,
+        type: formatChannelType(c.type),
+        category: c.parent?.name || null,
+      })),
+    };
+  }
+
+  return { error: `Channel "${raw}" tidak ditemukan di server ini.` };
+}
+
+async function getBotMember(guild) {
+  return guild.members.me || (await guild.members.fetchMe());
+}
+
+function queueConfirmation({ toolName, confirmedArgs, summary, context }) {
+  const entry = createPendingConfirmation({
+    toolName,
+    args: confirmedArgs,
+    summary,
+    invokerId: context.invokerId,
+    guildId: context.guild.id,
+    channelId: context.channel?.id || null,
+    triggerMessageId: context.triggerMessageId || null,
+  });
+
+  if (Array.isArray(context.pendingConfirmations)) {
+    context.pendingConfirmations.push({ id: entry.id, toolName, summary });
+  }
+
+  return {
+    ok: true,
+    pending_confirmation: true,
+    confirmation_id: entry.id,
+    summary,
+    instruction:
+      'Konfirmasi Yes/No dengan tombol interaktif akan dikirim otomatis ke user. Jangan mengaku aksi sudah selesai; cukup jelaskan aksinya secara singkat dan minta user klik tombol Yes atau No.',
+  };
+}
+
+export const publicDiscordTools = discordTools.filter((tool) =>
+  PUBLIC_TOOL_NAMES.has(tool.function?.name)
+);
+
+export function getToolsForUser(isAdmin) {
+  return isAdmin ? discordTools : publicDiscordTools;
+}
+
+export async function executeDiscordTool(toolName, args = {}, context = {}) {
+  const {
+    guild,
+    channel,
+    invokerId,
+    botUserId,
+    triggerMessageId,
+    confirmationMessageId,
+    botAdminUserIds,
+    confirmed = false,
+  } = context;
+
+  // Pengaman utama: fail-closed untuk semua tool admin/moderasi; hanya allowlist publik yang boleh dipanggil non-admin
+  const adminAllowed = isBotAdmin(invokerId, botAdminUserIds);
+  if (!adminAllowed && !PUBLIC_TOOL_NAMES.has(toolName)) {
+    return {
+      ok: false,
+      error:
+        'Akses ditolak: hanya pemilik/admin bot yang terdaftar di BOT_ADMIN_USER_IDS yang boleh menjalankan aksi ini.',
+    };
+  }
+
+  if (!guild) {
+    return { ok: false, error: 'Aksi ini hanya bisa dijalankan di dalam server Discord.' };
+  }
+
+  const botMember = await getBotMember(guild);
+
+  switch (toolName) {
+    case 'get_server_info': {
+      return {
+        ok: true,
+        server: {
+          id: guild.id,
+          name: guild.name,
+          member_count: guild.memberCount,
+          owner_id: guild.ownerId,
+          bot_highest_role: botMember.roles.highest?.name || null,
+          bot_highest_role_position: botMember.roles.highest?.position ?? null,
+          bot_is_administrator: botMember.permissions.has(PermissionFlagsBits.Administrator),
+          bot_permissions: {
+            kick_members: botMember.permissions.has(PermissionFlagsBits.KickMembers),
+            ban_members: botMember.permissions.has(PermissionFlagsBits.BanMembers),
+            moderate_members: botMember.permissions.has(PermissionFlagsBits.ModerateMembers),
+            manage_messages: botMember.permissions.has(PermissionFlagsBits.ManageMessages),
+            manage_roles: botMember.permissions.has(PermissionFlagsBits.ManageRoles),
+            manage_channels: botMember.permissions.has(PermissionFlagsBits.ManageChannels),
+            manage_nicknames: botMember.permissions.has(PermissionFlagsBits.ManageNicknames),
+            move_members: botMember.permissions.has(PermissionFlagsBits.MoveMembers),
+            mute_members: botMember.permissions.has(PermissionFlagsBits.MuteMembers),
+            deafen_members: botMember.permissions.has(PermissionFlagsBits.DeafenMembers),
+          },
+        },
+      };
+    }
+
+    case 'get_member_info': {
+      const resolved = await resolveGuildMember(guild, args.target);
+      if (resolved.error) return { ok: false, ...resolved };
+      const { member } = resolved;
+      const voiceState = await member.voice.fetch(true).catch(() => member.voice);
+
+      return {
+        ok: true,
+        member: {
+          user_id: member.id,
+          username: member.user.username,
+          display_name: member.displayName,
+          nickname: member.nickname,
+          is_bot: member.user.bot,
+          joined_at: member.joinedAt ? member.joinedAt.toISOString() : null,
+          highest_role: member.roles.highest?.name || null,
+          roles: member.roles.cache
+            .filter((role) => role.id !== guild.id)
+            .sort((a, b) => b.position - a.position)
+            .map((role) => ({ id: role.id, name: role.name })),
+          voice_channel: voiceState?.channel
+            ? { id: voiceState.channel.id, name: voiceState.channel.name }
+            : null,
+          timed_out_until: member.communicationDisabledUntil
+            ? member.communicationDisabledUntil.toISOString()
+            : null,
+          bot_can_kick: member.kickable,
+          bot_can_ban: member.bannable,
+          bot_can_timeout: member.moderatable,
+          bot_can_manage: member.manageable,
+        },
+      };
+    }
+
+    case 'list_roles': {
+      const roles = await guild.roles.fetch();
+      const list = [...roles.values()]
+        .filter((role) => role.id !== guild.id)
+        .sort((a, b) => b.position - a.position)
+        .map((role) => ({
+          id: role.id,
+          name: role.name,
+          position: role.position,
+          hex_color: role.hexColor,
+          managed: role.managed,
+          editable_by_bot: role.editable,
+          mentionable: role.mentionable,
+          hoist: role.hoist,
+        }));
+
+      return {
+        ok: true,
+        bot_highest_role: {
+          name: botMember.roles.highest?.name || null,
+          position: botMember.roles.highest?.position ?? null,
+        },
+        roles: list,
+      };
+    }
+
+    case 'list_channels': {
+      const channels = await guild.channels.fetch();
+      const filterType = args.type && args.type !== 'all' ? parseChannelTypeInput(args.type) : null;
+
+      const list = [...channels.values()]
+        .filter((ch) => ch && (filterType === null || ch.type === filterType))
+        .sort((a, b) => (a.rawPosition ?? 0) - (b.rawPosition ?? 0))
+        .map((ch) => ({
+          id: ch.id,
+          name: ch.name,
+          type: formatChannelType(ch.type),
+          parent_id: ch.parentId || null,
+          parent_name: ch.parent?.name || null,
+          ...(ch.type === ChannelType.GuildVoice || ch.type === ChannelType.GuildStageVoice
+            ? {
+                voice_members: [...(ch.members?.values() || [])].map((m) => ({
+                  user_id: m.id,
+                  display_name: m.displayName,
+                })),
+              }
+            : {}),
+        }));
+
+      return { ok: true, total: list.length, channels: list };
+    }
+
+    case 'update_member_roles': {
+      if (!botMember.permissions.has(PermissionFlagsBits.ManageRoles)) {
+        return { ok: false, error: 'Bot belum punya izin Manage Roles di server ini.' };
+      }
+
+      const addInputs = normalizeStringArray(args.add_roles);
+      const removeInputs = normalizeStringArray(args.remove_roles);
+      if (addInputs.length === 0 && removeInputs.length === 0) {
+        return {
+          ok: false,
+          error: 'Sebutkan minimal satu role di add_roles atau remove_roles.',
+        };
+      }
+
+      const resolvedMember = await resolveGuildMember(guild, args.target);
+      if (resolvedMember.error) return { ok: false, ...resolvedMember };
+      const { member } = resolvedMember;
+
+      const resolvedAdd = [];
+      for (const roleInput of addInputs) {
+        const res = await resolveGuildRole(guild, roleInput);
+        if (res.error) return { ok: false, ...res };
+        resolvedAdd.push(res.role);
+      }
+
+      const resolvedRemove = [];
+      for (const roleInput of removeInputs) {
+        const res = await resolveGuildRole(guild, roleInput);
+        if (res.error) return { ok: false, ...res };
+        resolvedRemove.push(res.role);
+      }
+
+      for (const role of [...resolvedAdd, ...resolvedRemove]) {
+        if (role.id === guild.id) {
+          return { ok: false, error: 'Role @everyone tidak bisa diubah.' };
+        }
+        if (role.managed) {
+          return {
+            ok: false,
+            error: `Role "${role.name}" dikelola otomatis oleh integrasi/bot Discord sehingga tidak bisa diubah manual.`,
+          };
+        }
+        if (!role.editable) {
+          return {
+            ok: false,
+            error: `Tidak bisa mengelola role "${role.name}" karena posisi role-nya di Server Settings -> Roles berada di atas atau sejajar dengan role tertinggi bot (${botMember.roles.highest?.name || 'bot'}).`,
+          };
+        }
+      }
+
+      const addSet = new Set(resolvedAdd.map((r) => r.id));
+      const conflict = resolvedRemove.find((r) => addSet.has(r.id));
+      if (conflict) {
+        return {
+          ok: false,
+          error: `Role "${conflict.name}" ada di add_roles dan remove_roles sekaligus.`,
+        };
+      }
+
+      const reason = String(args.reason || `Diminta oleh admin bot (${invokerId})`).slice(0, 450);
+
+      const toRemove = resolvedRemove.filter((role) => member.roles.cache.has(role.id));
+      const notPresent = resolvedRemove.filter((role) => !member.roles.cache.has(role.id));
+      const toAdd = resolvedAdd.filter((role) => !member.roles.cache.has(role.id));
+      const alreadyHad = resolvedAdd.filter((role) => member.roles.cache.has(role.id));
+
+      if (toRemove.length > 0) {
+        await member.roles.remove(toRemove, reason);
+      }
+      if (toAdd.length > 0) {
+        await member.roles.add(toAdd, reason);
+      }
+
+      const refreshed = await guild.members.fetch(member.id).catch(() => member);
+
+      return {
+        ok: true,
+        action: 'update_member_roles',
+        target_user_id: member.id,
+        target_name: member.displayName,
+        added: toAdd.map((r) => ({ id: r.id, name: r.name })),
+        removed: toRemove.map((r) => ({ id: r.id, name: r.name })),
+        already_had: alreadyHad.map((r) => ({ id: r.id, name: r.name })),
+        not_present: notPresent.map((r) => ({ id: r.id, name: r.name })),
+        current_roles: refreshed.roles.cache
+          .filter((r) => r.id !== guild.id)
+          .sort((a, b) => b.position - a.position)
+          .map((r) => ({ id: r.id, name: r.name })),
+        reason,
+      };
+    }
+
+    case 'create_role': {
+      if (!botMember.permissions.has(PermissionFlagsBits.ManageRoles)) {
+        return { ok: false, error: 'Bot belum punya izin Manage Roles di server ini.' };
+      }
+
+      const name = String(args.name || '').trim();
+      if (!name || name.length > 100) {
+        return { ok: false, error: 'Nama role harus diisi (1 sampai 100 karakter).' };
+      }
+
+      const colorCheck = normalizeRoleColor(args.color);
+      if (colorCheck.error) return { ok: false, error: colorCheck.error };
+
+      const reason = String(args.reason || `Diminta oleh admin bot (${invokerId})`).slice(0, 450);
+      const created = await guild.roles.create({
+        name,
+        ...(colorCheck.hex ? { colors: { primaryColor: colorCheck.hex } } : {}),
+        hoist: Boolean(args.hoist),
+        mentionable: Boolean(args.mentionable),
+        reason,
+      });
+
+      return {
+        ok: true,
+        action: 'create_role',
+        role: {
+          id: created.id,
+          name: created.name,
+          hex_color: created.hexColor,
+          hoist: created.hoist,
+          mentionable: created.mentionable,
+          position: created.position,
+        },
+        reason,
+      };
+    }
+
+    case 'delete_role': {
+      if (!botMember.permissions.has(PermissionFlagsBits.ManageRoles)) {
+        return { ok: false, error: 'Bot belum punya izin Manage Roles di server ini.' };
+      }
+
+      const resolved = await resolveGuildRole(guild, args.target);
+      if (resolved.error) return { ok: false, ...resolved };
+      const { role } = resolved;
+
+      if (role.id === guild.id) {
+        return { ok: false, error: 'Role @everyone tidak bisa dihapus.' };
+      }
+      if (role.managed) {
+        return {
+          ok: false,
+          error: `Role "${role.name}" adalah role integrasi/bot yang dikelola Discord dan tidak bisa dihapus manual.`,
+        };
+      }
+      if (!role.editable) {
+        return {
+          ok: false,
+          error: `Tidak bisa menghapus role "${role.name}" karena posisi role-nya berada di atas atau sejajar dengan role tertinggi bot.`,
+        };
+      }
+
+      const reason = String(args.reason || `Diminta oleh admin bot (${invokerId})`).slice(0, 450);
+      const roleInfo = { id: role.id, name: role.name };
+
+      if (confirmed !== true) {
+        return queueConfirmation({
+          toolName: 'delete_role',
+          confirmedArgs: { target: role.id, reason },
+          summary: `Hapus role **${role.name}**`,
+          context: { ...context, guild, channel, invokerId, triggerMessageId },
+        });
+      }
+
+      await role.delete(reason);
+
+      return {
+        ok: true,
+        action: 'delete_role',
+        deleted_role: roleInfo,
+        reason,
+      };
+    }
+
+    case 'join_voice_channel': {
+      const voiceApi = context.voiceApi || defaultVoiceApi;
+      const rawChannel = String(args.channel || '').trim();
+      const invokerAliases = new Set(['sini', 'disini', 'di sini', 'here', 'current', 'tempatku', 'tempat ku']);
+      const shouldCheckInvoker = !rawChannel || invokerAliases.has(rawChannel.toLowerCase());
+
+      const invokerMember =
+        shouldCheckInvoker || !adminAllowed
+          ? await guild.members.fetch(invokerId).catch(() => null)
+          : null;
+
+      if (!adminAllowed && !invokerMember) {
+        return {
+          ok: false,
+          error: 'Gagal memverifikasi data member kamu di server ini.',
+        };
+      }
+
+      let targetChannel = null;
+
+      if (shouldCheckInvoker) {
+        const invokerVoice = invokerMember
+          ? await invokerMember.voice.fetch(true).catch(() => invokerMember.voice)
+          : null;
+
+        if (invokerVoice?.channelId) {
+          targetChannel =
+            invokerVoice.channel || (await guild.channels.fetch(invokerVoice.channelId).catch(() => null));
+        } else if (!rawChannel) {
+          return {
+            ok: false,
+            error:
+              'Kamu sedang tidak berada di voice channel mana pun, dan belum menyebutkan nama voice channel tujuan.',
+          };
+        }
+      }
+
+      if (!targetChannel) {
+        const channelAccessFilter = adminAllowed
+          ? null
+          : (ch) => {
+              const p = ch.permissionsFor?.(invokerMember);
+              return !p || p.has(PermissionFlagsBits.ViewChannel);
+            };
+
+        const resolvedChannel = await resolveGuildChannel(
+          guild,
+          rawChannel,
+          [ChannelType.GuildVoice, ChannelType.GuildStageVoice],
+          channelAccessFilter
+        );
+        if (resolvedChannel.error) {
+          if (shouldCheckInvoker) {
+            return {
+              ok: false,
+              error: `Kamu sedang tidak berada di voice channel mana pun (dan tidak ada voice channel bernama "${rawChannel}").`,
+            };
+          }
+          return { ok: false, ...resolvedChannel };
+        }
+        targetChannel = resolvedChannel.channel;
+      }
+
+      if (!adminAllowed) {
+        const invokerPerms = targetChannel.permissionsFor?.(invokerMember);
+        if (
+          invokerPerms &&
+          (!invokerPerms.has(PermissionFlagsBits.ViewChannel) ||
+            !invokerPerms.has(PermissionFlagsBits.Connect))
+        ) {
+          return {
+            ok: false,
+            error: `Kamu tidak punya izin akses atau Connect ke voice channel #${targetChannel.name}.`,
+          };
+        }
+      }
+
+      const perms = targetChannel.permissionsFor?.(botMember);
+      if (
+        perms &&
+        (!perms.has(PermissionFlagsBits.ViewChannel) || !perms.has(PermissionFlagsBits.Connect))
+      ) {
+        return {
+          ok: false,
+          error: `Bot belum punya izin View Channel atau Connect di voice channel #${targetChannel.name}.`,
+        };
+      }
+
+      if (
+        targetChannel.type === ChannelType.GuildVoice &&
+        targetChannel.userLimit > 0 &&
+        !targetChannel.members?.has(botMember.id) &&
+        (targetChannel.members?.size ?? 0) >= targetChannel.userLimit &&
+        !perms?.has(PermissionFlagsBits.MoveMembers)
+      ) {
+        return {
+          ok: false,
+          error: `Voice channel #${targetChannel.name} sudah penuh (${targetChannel.userLimit} orang).`,
+        };
+      }
+
+      const existing = voiceApi.getVoiceConnection(guild.id);
+      if (
+        existing &&
+        existing.joinConfig?.channelId === targetChannel.id &&
+        existing.state?.status === voiceApi.VoiceConnectionStatus.Ready
+      ) {
+        return {
+          ok: true,
+          action: 'join_voice_channel',
+          channel: {
+            id: targetChannel.id,
+            name: targetChannel.name,
+            type: formatChannelType(targetChannel.type),
+          },
+          already_connected: true,
+        };
+      }
+
+      const connection = voiceApi.joinVoiceChannel({
+        channelId: targetChannel.id,
+        guildId: guild.id,
+        adapterCreator: guild.voiceAdapterCreator,
+        selfDeaf: args.self_deaf === undefined ? true : Boolean(args.self_deaf),
+        selfMute: args.self_mute === undefined ? false : Boolean(args.self_mute),
+      });
+
+      if (!connection._aisyahBound && typeof connection.on === 'function') {
+        connection._aisyahBound = true;
+        connection.on('error', (err) => {
+          console.error('[Voice Error]', err?.message || err);
+        });
+        connection.on(voiceApi.VoiceConnectionStatus.Disconnected, async () => {
+          try {
+            await Promise.race([
+              voiceApi.entersState(connection, voiceApi.VoiceConnectionStatus.Signalling, 5_000),
+              voiceApi.entersState(connection, voiceApi.VoiceConnectionStatus.Connecting, 5_000),
+            ]);
+          } catch {
+            stopMusicPlayback(guild.id);
+            if (connection.state?.status !== voiceApi.VoiceConnectionStatus.Destroyed) {
+              connection.destroy();
+            }
+          }
+        });
+      }
+
+      try {
+        await voiceApi.entersState(connection, voiceApi.VoiceConnectionStatus.Ready, 15_000);
+      } catch {
+        if (connection.state?.status !== voiceApi.VoiceConnectionStatus.Destroyed) {
+          connection.destroy();
+        }
+        return {
+          ok: false,
+          error: `Gagal terhubung ke voice channel #${targetChannel.name} (koneksi voice timeout).`,
+        };
+      }
+
+      return {
+        ok: true,
+        action: 'join_voice_channel',
+        channel: {
+          id: targetChannel.id,
+          name: targetChannel.name,
+          type: formatChannelType(targetChannel.type),
+        },
+        already_connected: false,
+      };
+    }
+
+    case 'leave_voice_channel': {
+      const voiceApi = context.voiceApi || defaultVoiceApi;
+      const existing = voiceApi.getVoiceConnection(guild.id);
+      const botVoice = await botMember.voice.fetch(true).catch(() => botMember.voice);
+
+      if (!existing && !botVoice?.channelId) {
+        return {
+          ok: false,
+          error: 'Aku sedang tidak berada di voice channel mana pun di server ini.',
+        };
+      }
+
+      const currentChannelId = botVoice?.channelId || existing?.joinConfig?.channelId || null;
+      const currentChannel =
+        botVoice?.channel ||
+        (currentChannelId ? await guild.channels.fetch(currentChannelId).catch(() => null) : null);
+
+      if (!adminAllowed) {
+        const invokerMember = await guild.members.fetch(invokerId).catch(() => null);
+        if (!invokerMember) {
+          return { ok: false, error: 'Gagal memverifikasi data member kamu di server ini.' };
+        }
+        const invokerPerms = currentChannel?.permissionsFor?.(invokerMember);
+        if (invokerPerms && !invokerPerms.has(PermissionFlagsBits.ViewChannel)) {
+          return {
+            ok: false,
+            error: 'Aku sedang berada di voice channel privat yang tidak bisa kamu akses.',
+          };
+        }
+      }
+
+      const leftChannel = currentChannel
+        ? { id: currentChannel.id, name: currentChannel.name }
+        : { id: currentChannelId, name: null };
+
+      stopMusicPlayback(guild.id);
+
+      if (existing && existing.state?.status !== voiceApi.VoiceConnectionStatus.Destroyed) {
+        existing.destroy();
+      } else if (botVoice?.channelId) {
+        await botMember.voice.disconnect().catch(() => {});
+      }
+
+      return {
+        ok: true,
+        action: 'leave_voice_channel',
+        left_channel: leftChannel,
+      };
+    }
+
+    case 'play_music': {
+      const invokerMember = await guild.members.fetch(invokerId).catch(() => null);
+      if (!invokerMember) {
+        return { ok: false, error: 'Gagal memverifikasi data member kamu di server ini.' };
+      }
+
+      const result = await playMusicInGuild({
+        guild,
+        textChannel: channel,
+        invokerMember,
+        invokerName: invokerMember.displayName || invokerMember.user?.username || 'Member',
+        isAdmin: adminAllowed,
+        query: args.query,
+        volume: args.volume,
+        ...(context.musicDeps || {}),
+      });
+
+      if (result.ok && result.show_controls && typeof context.onMusicControls === 'function') {
+        context.onMusicControls();
+      }
+
+      return result;
+    }
+
+    case 'pause_music': {
+      const permCheck = await checkVoiceControlPermission({
+        guild,
+        invokerId,
+        isAdmin: adminAllowed,
+        ...(context.musicDeps?.voiceDeps ? { voiceDeps: context.musicDeps.voiceDeps } : {}),
+      });
+      if (!permCheck.ok) return permCheck;
+      return pauseMusicInGuild(guild.id);
+    }
+
+    case 'resume_music': {
+      const permCheck = await checkVoiceControlPermission({
+        guild,
+        invokerId,
+        isAdmin: adminAllowed,
+        ...(context.musicDeps?.voiceDeps ? { voiceDeps: context.musicDeps.voiceDeps } : {}),
+      });
+      if (!permCheck.ok) return permCheck;
+      return resumeMusicInGuild(guild.id);
+    }
+
+    case 'skip_music': {
+      const permCheck = await checkVoiceControlPermission({
+        guild,
+        invokerId,
+        isAdmin: adminAllowed,
+        ...(context.musicDeps?.voiceDeps ? { voiceDeps: context.musicDeps.voiceDeps } : {}),
+      });
+      if (!permCheck.ok) return permCheck;
+
+      const result = skipMusicInGuild(guild.id);
+      if (result.ok && result.show_controls && typeof context.onMusicControls === 'function') {
+        context.onMusicControls();
+      }
+      return result;
+    }
+
+    case 'stop_music': {
+      const permCheck = await checkVoiceControlPermission({
+        guild,
+        invokerId,
+        isAdmin: adminAllowed,
+        ...(context.musicDeps?.voiceDeps ? { voiceDeps: context.musicDeps.voiceDeps } : {}),
+      });
+      if (!permCheck.ok) return permCheck;
+
+      const stopRes = stopMusicPlayback(guild.id);
+      let leftVoice = false;
+
+      if (args.leave_voice) {
+        const voiceApi = context.voiceApi || defaultVoiceApi;
+        const existing = voiceApi.getVoiceConnection(guild.id);
+        if (existing && existing.state?.status !== voiceApi.VoiceConnectionStatus.Destroyed) {
+          existing.destroy();
+          leftVoice = true;
+        } else if (botMember.voice?.channelId) {
+          await botMember.voice.disconnect().catch(() => {});
+          leftVoice = true;
+        }
+      }
+
+      if (!stopRes.had_active && !leftVoice) {
+        return { ok: false, error: 'Tidak ada musik yang sedang diputar.' };
+      }
+
+      return {
+        ok: true,
+        action: 'stop_music',
+        stopped: stopRes.had_active,
+        left_voice: leftVoice,
+      };
+    }
+
+    case 'get_music_queue': {
+      if (!adminAllowed) {
+        const botVoice = await botMember.voice.fetch(true).catch(() => botMember.voice);
+        if (botVoice?.channel) {
+          const invokerMember = await guild.members.fetch(invokerId).catch(() => null);
+          const invokerPerms = invokerMember ? botVoice.channel.permissionsFor?.(invokerMember) : null;
+          if (invokerPerms && !invokerPerms.has(PermissionFlagsBits.ViewChannel)) {
+            return {
+              ok: false,
+              error: 'Aku sedang berada di voice channel privat yang tidak bisa kamu akses.',
+            };
+          }
+        }
+      }
+      return getMusicQueueState(guild.id);
+    }
+
+    case 'set_music_volume': {
+      const permCheck = await checkVoiceControlPermission({
+        guild,
+        invokerId,
+        isAdmin: adminAllowed,
+        ...(context.musicDeps?.voiceDeps ? { voiceDeps: context.musicDeps.voiceDeps } : {}),
+      });
+      if (!permCheck.ok) return permCheck;
+      return setMusicVolumeInGuild(guild.id, args.volume);
+    }
+
+    case 'set_music_loop': {
+      const permCheck = await checkVoiceControlPermission({
+        guild,
+        invokerId,
+        isAdmin: adminAllowed,
+        ...(context.musicDeps?.voiceDeps ? { voiceDeps: context.musicDeps.voiceDeps } : {}),
+      });
+      if (!permCheck.ok) return permCheck;
+      return setMusicLoopInGuild(guild.id, args.mode);
+    }
+
+    case 'send_file': {
+      const content = typeof args.content === 'string' ? args.content : '';
+      if (!content.trim()) {
+        return { ok: false, error: 'Isi file (content) tidak boleh kosong.' };
+      }
+
+      const safeFilename = sanitizeOutputFilename(args.filename);
+      const isDocx =
+        args.format === 'docx' ||
+        (args.format !== 'text' && safeFilename.toLowerCase().endsWith('.docx'));
+
+      const buffer = isDocx
+        ? await buildDocxBufferFromText(content)
+        : Buffer.from(content, 'utf8');
+
+      if (buffer.length > MAX_OUTPUT_FILE_BYTES) {
+        return {
+          ok: false,
+          error: `Ukuran file hasil terlalu besar (${buffer.length} byte, maksimal ${MAX_OUTPUT_FILE_BYTES} byte).`,
+        };
+      }
+
+      if (Array.isArray(context.outputAttachments)) {
+        context.outputAttachments.push({
+          buffer,
+          name: safeFilename,
+          kind: isDocx ? 'docx' : 'text',
+        });
+      }
+
+      return {
+        ok: true,
+        action: 'send_file',
+        filename: safeFilename,
+        format: isDocx ? 'docx' : 'text',
+        size_bytes: buffer.length,
+      };
+    }
+
+    case 'generate_image': {
+      const prompt = String(args.prompt || '').trim();
+      if (!prompt) {
+        return { ok: false, error: 'Deskripsi gambar (prompt) belum diisi.' };
+      }
+
+      const slot = acquireImageSlot(invokerId);
+      if (!slot.ok) {
+        if (typeof context.onHardcodedReply === 'function') {
+          context.onHardcodedReply(slot.message, slot);
+        }
+        return {
+          ok: false,
+          cooldown_active: true,
+          remaining_seconds: slot.remainingSeconds ?? null,
+          error: slot.message,
+        };
+      }
+
+      const imageConfig = context.imageConfig || {};
+      const cooldownMs = imageConfig.cooldownMs ?? getImageCooldownMs();
+      const generateFn = context.imageDeps?.generateImage || generateImageWithProvider;
+
+      try {
+        const result = await generateFn({
+          prompt,
+          size: args.size || '1024x1024',
+          model: imageConfig.model,
+          baseURL: imageConfig.baseURL,
+          apiKey: imageConfig.apiKey,
+          timeoutMs: imageConfig.timeoutMs,
+        });
+
+        const filename = `aisyah-image.${result.ext || 'png'}`;
+        if (Array.isArray(context.outputAttachments)) {
+          context.outputAttachments.push({
+            buffer: result.buffer,
+            name: filename,
+            kind: 'image',
+          });
+        }
+
+        const cooldownInfo = completeImageSlot(invokerId, true, cooldownMs);
+        return {
+          ok: true,
+          action: 'generate_image',
+          filename,
+          size_bytes: result.buffer.length,
+          revised_prompt: result.revisedPrompt || null,
+          cooldown_seconds: cooldownInfo.cooldownSeconds,
+          next_available_unix: cooldownInfo.readyAtUnix,
+        };
+      } catch (err) {
+        completeImageSlot(invokerId, false, cooldownMs);
+        return {
+          ok: false,
+          error: err?.message || 'Gagal membuat gambar.',
+        };
+      }
+    }
+
+    case 'edit_image': {
+      const prompt = String(args.prompt || '').trim();
+      if (!prompt) {
+        return { ok: false, error: 'Instruksi edit gambar (prompt) belum diisi.' };
+      }
+
+      const images = Array.isArray(context.inputImages) ? context.inputImages : [];
+      const index = Number.isInteger(args.attachment_index) ? args.attachment_index : 0;
+      const targetImage = images[index];
+
+      if (!targetImage) {
+        return {
+          ok: false,
+          error:
+            'Tidak ada gambar yang dilampirkan pada pesan atau pesan yang di-reply untuk diedit.',
+        };
+      }
+
+      const slot = acquireImageSlot(invokerId);
+      if (!slot.ok) {
+        if (typeof context.onHardcodedReply === 'function') {
+          context.onHardcodedReply(slot.message, slot);
+        }
+        return {
+          ok: false,
+          cooldown_active: true,
+          remaining_seconds: slot.remainingSeconds ?? null,
+          error: slot.message,
+        };
+      }
+
+      const imageConfig = context.imageConfig || {};
+      const cooldownMs = imageConfig.cooldownMs ?? getImageCooldownMs();
+      const editFn = context.imageDeps?.editImage || editImageWithProvider;
+
+      try {
+        const result = await editFn({
+          imageBuffer: targetImage.buffer,
+          mimeType: targetImage.mimeType || 'image/png',
+          filename: targetImage.name || 'image.png',
+          prompt,
+          model: imageConfig.model,
+          baseURL: imageConfig.baseURL,
+          apiKey: imageConfig.apiKey,
+          timeoutMs: imageConfig.timeoutMs,
+        });
+
+        const filename = `aisyah-edited.${result.ext || 'png'}`;
+        if (Array.isArray(context.outputAttachments)) {
+          context.outputAttachments.push({
+            buffer: result.buffer,
+            name: filename,
+            kind: 'image',
+          });
+        }
+
+        const cooldownInfo = completeImageSlot(invokerId, true, cooldownMs);
+        return {
+          ok: true,
+          action: 'edit_image',
+          filename,
+          source_image: targetImage.name,
+          size_bytes: result.buffer.length,
+          cooldown_seconds: cooldownInfo.cooldownSeconds,
+          next_available_unix: cooldownInfo.readyAtUnix,
+        };
+      } catch (err) {
+        completeImageSlot(invokerId, false, cooldownMs);
+        return {
+          ok: false,
+          error: err?.message || 'Gagal mengedit gambar.',
+        };
+      }
+    }
+
+    case 'move_member_voice': {
+      if (!botMember.permissions.has(PermissionFlagsBits.MoveMembers)) {
+        return { ok: false, error: 'Bot belum punya izin Move Members di server ini.' };
+      }
+
+      const resolvedMember = await resolveGuildMember(guild, args.target);
+      if (resolvedMember.error) return { ok: false, ...resolvedMember };
+      const { member } = resolvedMember;
+
+      const voiceState = await member.voice.fetch(true).catch(() => member.voice);
+      if (!voiceState?.channelId) {
+        return {
+          ok: false,
+          error: `${member.displayName} sedang tidak berada di voice channel mana pun.`,
+        };
+      }
+
+      const fromChannel = voiceState.channel
+        ? { id: voiceState.channel.id, name: voiceState.channel.name }
+        : { id: voiceState.channelId, name: null };
+
+      const rawChannel =
+        args.channel === null || args.channel === undefined ? '' : String(args.channel).trim();
+      const shouldDisconnect =
+        args.channel === null || rawChannel.toLowerCase() === 'disconnect' || rawChannel === '';
+
+      const reason = String(args.reason || `Diminta oleh admin bot (${invokerId})`).slice(0, 450);
+
+      if (shouldDisconnect) {
+        await member.voice.setChannel(null, reason);
+        return {
+          ok: true,
+          action: 'move_member_voice',
+          target_user_id: member.id,
+          target_name: member.displayName,
+          from_channel: fromChannel,
+          to_channel: null,
+          disconnected: true,
+          reason,
+        };
+      }
+
+      const resolvedChannel = await resolveGuildChannel(guild, rawChannel, [
+        ChannelType.GuildVoice,
+        ChannelType.GuildStageVoice,
+      ]);
+      if (resolvedChannel.error) return { ok: false, ...resolvedChannel };
+
+      const targetChannel = resolvedChannel.channel;
+      await member.voice.setChannel(targetChannel, reason);
+
+      return {
+        ok: true,
+        action: 'move_member_voice',
+        target_user_id: member.id,
+        target_name: member.displayName,
+        from_channel: fromChannel,
+        to_channel: { id: targetChannel.id, name: targetChannel.name },
+        disconnected: false,
+        reason,
+      };
+    }
+
+    case 'voice_moderate_member': {
+      const hasMute = typeof args.server_mute === 'boolean';
+      const hasDeaf = typeof args.server_deafen === 'boolean';
+
+      if (!hasMute && !hasDeaf) {
+        return {
+          ok: false,
+          error: 'Isi minimal salah satu antara server_mute atau server_deafen (true/false).',
+        };
+      }
+      if (hasMute && !botMember.permissions.has(PermissionFlagsBits.MuteMembers)) {
+        return { ok: false, error: 'Bot belum punya izin Mute Members di server ini.' };
+      }
+      if (hasDeaf && !botMember.permissions.has(PermissionFlagsBits.DeafenMembers)) {
+        return { ok: false, error: 'Bot belum punya izin Deafen Members di server ini.' };
+      }
+
+      const resolvedMember = await resolveGuildMember(guild, args.target);
+      if (resolvedMember.error) return { ok: false, ...resolvedMember };
+      const { member } = resolvedMember;
+
+      const voiceState = await member.voice.fetch(true).catch(() => member.voice);
+      if (!voiceState?.channelId) {
+        return {
+          ok: false,
+          error: `${member.displayName} sedang tidak berada di voice channel mana pun.`,
+        };
+      }
+
+      const reason = String(args.reason || `Diminta oleh admin bot (${invokerId})`).slice(0, 450);
+      if (hasMute) {
+        await member.voice.setMute(args.server_mute, reason);
+      }
+      if (hasDeaf) {
+        await member.voice.setDeaf(args.server_deafen, reason);
+      }
+
+      return {
+        ok: true,
+        action: 'voice_moderate_member',
+        target_user_id: member.id,
+        target_name: member.displayName,
+        ...(hasMute ? { server_mute: args.server_mute } : {}),
+        ...(hasDeaf ? { server_deafen: args.server_deafen } : {}),
+        reason,
+      };
+    }
+
+    case 'create_channel': {
+      if (!botMember.permissions.has(PermissionFlagsBits.ManageChannels)) {
+        return { ok: false, error: 'Bot belum punya izin Manage Channels di server ini.' };
+      }
+
+      const name = String(args.name || '').trim();
+      if (!name || name.length > 100) {
+        return { ok: false, error: 'Nama channel harus diisi (1 sampai 100 karakter).' };
+      }
+
+      const channelType = parseChannelTypeInput(args.type || 'text');
+      if (channelType === null) {
+        return {
+          ok: false,
+          error: 'Tipe channel tidak valid. Pilih: text, voice, category, announcement, stage, atau forum.',
+        };
+      }
+
+      let parentId;
+      if (args.category && channelType !== ChannelType.GuildCategory) {
+        const resolvedCat = await resolveGuildChannel(guild, args.category, [
+          ChannelType.GuildCategory,
+        ]);
+        if (resolvedCat.error) return { ok: false, ...resolvedCat };
+        parentId = resolvedCat.channel.id;
+      }
+
+      let rateLimitPerUser;
+      if (args.slowmode_seconds !== undefined) {
+        const secs = Number(args.slowmode_seconds);
+        if (!Number.isInteger(secs) || secs < 0 || secs > 21600) {
+          return { ok: false, error: 'slowmode_seconds harus bilangan bulat antara 0 sampai 21600.' };
+        }
+        rateLimitPerUser = secs;
+      }
+
+      const reason = String(args.reason || `Diminta oleh admin bot (${invokerId})`).slice(0, 450);
+      const created = await guild.channels.create({
+        name,
+        type: channelType,
+        ...(parentId ? { parent: parentId } : {}),
+        ...(args.topic !== undefined ? { topic: String(args.topic).slice(0, 1024) } : {}),
+        ...(rateLimitPerUser !== undefined ? { rateLimitPerUser } : {}),
+        reason,
+      });
+
+      return {
+        ok: true,
+        action: 'create_channel',
+        channel: {
+          id: created.id,
+          name: created.name,
+          type: formatChannelType(created.type),
+          parent_id: created.parentId || null,
+          parent_name: created.parent?.name || null,
+        },
+        reason,
+      };
+    }
+
+    case 'edit_channel': {
+      if (!botMember.permissions.has(PermissionFlagsBits.ManageChannels)) {
+        return { ok: false, error: 'Bot belum punya izin Manage Channels di server ini.' };
+      }
+
+      const resolved = await resolveGuildChannel(guild, args.target);
+      if (resolved.error) return { ok: false, ...resolved };
+      const targetChannel = resolved.channel;
+
+      const editOptions = {};
+      if (args.name !== undefined) {
+        const newName = String(args.name || '').trim();
+        if (!newName || newName.length > 100) {
+          return { ok: false, error: 'Nama baru channel harus 1 sampai 100 karakter.' };
+        }
+        editOptions.name = newName;
+      }
+
+      if (args.topic !== undefined) {
+        if (
+          targetChannel.type !== ChannelType.GuildText &&
+          targetChannel.type !== ChannelType.GuildAnnouncement &&
+          targetChannel.type !== ChannelType.GuildForum
+        ) {
+          return { ok: false, error: 'Channel tipe ini tidak mendukung pengaturan topic.' };
+        }
+        editOptions.topic = args.topic === null ? null : String(args.topic).slice(0, 1024);
+      }
+
+      if (args.slowmode_seconds !== undefined) {
+        if (targetChannel.type === ChannelType.GuildCategory) {
+          return { ok: false, error: 'Kategori tidak mendukung pengaturan slowmode.' };
+        }
+        const secs = Number(args.slowmode_seconds);
+        if (!Number.isInteger(secs) || secs < 0 || secs > 21600) {
+          return { ok: false, error: 'slowmode_seconds harus bilangan bulat antara 0 sampai 21600.' };
+        }
+        editOptions.rateLimitPerUser = secs;
+      }
+
+      if (args.category !== undefined) {
+        if (targetChannel.type === ChannelType.GuildCategory) {
+          return { ok: false, error: 'Kategori tidak bisa dimasukkan ke dalam kategori lain.' };
+        }
+        if (
+          args.category === null ||
+          String(args.category).trim() === '' ||
+          String(args.category).trim().toLowerCase() === 'none'
+        ) {
+          editOptions.parent = null;
+        } else {
+          const resolvedCat = await resolveGuildChannel(guild, args.category, [
+            ChannelType.GuildCategory,
+          ]);
+          if (resolvedCat.error) return { ok: false, ...resolvedCat };
+          editOptions.parent = resolvedCat.channel.id;
+        }
+      }
+
+      if (Object.keys(editOptions).length === 0) {
+        return {
+          ok: false,
+          error: 'Tidak ada perubahan yang diminta (isi minimal salah satu: name, topic, category, slowmode_seconds).',
+        };
+      }
+
+      const reason = String(args.reason || `Diminta oleh admin bot (${invokerId})`).slice(0, 450);
+      editOptions.reason = reason;
+
+      const updated = await guild.channels.edit(targetChannel.id, editOptions);
+
+      return {
+        ok: true,
+        action: 'edit_channel',
+        channel: {
+          id: updated.id,
+          name: updated.name,
+          type: formatChannelType(updated.type),
+          parent_id: updated.parentId || null,
+          parent_name: updated.parent?.name || null,
+          topic: updated.topic ?? null,
+          rate_limit_per_user: updated.rateLimitPerUser ?? null,
+        },
+        reason,
+      };
+    }
+
+    case 'delete_channel': {
+      if (!botMember.permissions.has(PermissionFlagsBits.ManageChannels)) {
+        return { ok: false, error: 'Bot belum punya izin Manage Channels di server ini.' };
+      }
+
+      const resolved = await resolveGuildChannel(guild, args.target);
+      if (resolved.error) return { ok: false, ...resolved };
+      const targetChannel = resolved.channel;
+
+      const allChannels = await guild.channels.fetch();
+      const nonCategoryCount = [...allChannels.values()].filter(
+        (ch) => ch && ch.type !== ChannelType.GuildCategory
+      ).length;
+      if (targetChannel.type !== ChannelType.GuildCategory && nonCategoryCount <= 1) {
+        return {
+          ok: false,
+          error: 'Dibatalkan: tidak boleh menghapus satu-satunya channel yang tersisa di server.',
+        };
+      }
+
+      const reason = String(args.reason || `Diminta oleh admin bot (${invokerId})`).slice(0, 450);
+      const deletedInfo = {
+        id: targetChannel.id,
+        name: targetChannel.name,
+        type: formatChannelType(targetChannel.type),
+        was_current_channel: targetChannel.id === channel?.id,
+      };
+
+      if (confirmed !== true) {
+        return queueConfirmation({
+          toolName: 'delete_channel',
+          confirmedArgs: { target: targetChannel.id, reason },
+          summary: `Hapus ${deletedInfo.type} channel **#${targetChannel.name}**`,
+          context: { ...context, guild, channel, invokerId, triggerMessageId },
+        });
+      }
+
+      await guild.channels.delete(targetChannel.id, reason);
+
+      return {
+        ok: true,
+        action: 'delete_channel',
+        deleted_channel: deletedInfo,
+        reason,
+      };
+    }
+
+    case 'set_nickname': {
+      const resolvedMember = await resolveGuildMember(guild, args.target);
+      if (resolvedMember.error) return { ok: false, ...resolvedMember };
+      const { member } = resolvedMember;
+
+      const isSelf = member.id === botUserId;
+      if (isSelf) {
+        if (
+          !botMember.permissions.has(PermissionFlagsBits.ChangeNickname) &&
+          !botMember.permissions.has(PermissionFlagsBits.ManageNicknames)
+        ) {
+          return {
+            ok: false,
+            error: 'Bot belum punya izin Change Nickname / Manage Nicknames di server ini.',
+          };
+        }
+      } else {
+        if (!botMember.permissions.has(PermissionFlagsBits.ManageNicknames)) {
+          return { ok: false, error: 'Bot belum punya izin Manage Nicknames di server ini.' };
+        }
+        if (member.id === guild.ownerId) {
+          return {
+            ok: false,
+            error: 'Tidak bisa mengubah nickname Owner server (batasan dari Discord).',
+          };
+        }
+        if (!member.manageable) {
+          return {
+            ok: false,
+            error: `Tidak bisa mengubah nickname ${member.displayName} karena posisi role bot lebih rendah atau sejajar dengannya.`,
+          };
+        }
+      }
+
+      const rawNick =
+        args.nickname === undefined || args.nickname === null ? '' : String(args.nickname).trim();
+      if (rawNick.length > 32) {
+        return { ok: false, error: 'Nickname Discord maksimal 32 karakter.' };
+      }
+
+      const newNickname = rawNick === '' ? null : rawNick;
+      const reason = String(args.reason || `Diminta oleh admin bot (${invokerId})`).slice(0, 450);
+      const previousNickname = member.nickname;
+
+      await member.setNickname(newNickname, reason);
+
+      return {
+        ok: true,
+        action: 'set_nickname',
+        target_user_id: member.id,
+        username: member.user.username,
+        previous_nickname: previousNickname,
+        new_nickname: newNickname,
+        reason,
+      };
+    }
+
+    case 'kick_member': {
+      if (!botMember.permissions.has(PermissionFlagsBits.KickMembers)) {
+        return { ok: false, error: 'Bot belum punya izin Kick Members di server ini.' };
+      }
+
+      const resolved = await resolveGuildMember(guild, args.target);
+      if (resolved.error) return { ok: false, ...resolved };
+      const { member } = resolved;
+
+      const guardError = validateModerationTarget({
+        targetId: member.id,
+        invokerId,
+        botUserId,
+        guildOwnerId: guild.ownerId,
+      });
+      if (guardError) return { ok: false, error: guardError };
+
+      if (!member.kickable) {
+        return {
+          ok: false,
+          error: `Tidak bisa kick ${member.displayName} karena posisi role bot di server ini lebih rendah atau sejajar dengannya.`,
+        };
+      }
+
+      const reason = String(args.reason || `Diminta oleh admin bot (${invokerId})`).slice(0, 450);
+
+      if (confirmed !== true) {
+        return queueConfirmation({
+          toolName: 'kick_member',
+          confirmedArgs: { target: member.id, reason },
+          summary: `Kick **${member.displayName}** (<@${member.id}>) dari server`,
+          context: { ...context, guild, channel, invokerId, triggerMessageId },
+        });
+      }
+
+      await member.kick(reason);
+
+      return {
+        ok: true,
+        action: 'kick_member',
+        target_user_id: member.id,
+        target_name: member.displayName,
+        reason,
+      };
+    }
+
+    case 'timeout_member': {
+      if (!botMember.permissions.has(PermissionFlagsBits.ModerateMembers)) {
+        return { ok: false, error: 'Bot belum punya izin Moderate Members (Timeout) di server ini.' };
+      }
+
+      const minutes = Number(args.duration_minutes);
+      if (!Number.isInteger(minutes) || minutes < 0 || minutes > 40320) {
+        return {
+          ok: false,
+          error: 'duration_minutes harus berupa bilangan bulat antara 0 sampai 40320 menit (28 hari).',
+        };
+      }
+
+      const resolved = await resolveGuildMember(guild, args.target);
+      if (resolved.error) return { ok: false, ...resolved };
+      const { member } = resolved;
+
+      const guardError = validateModerationTarget({
+        targetId: member.id,
+        invokerId,
+        botUserId,
+        guildOwnerId: guild.ownerId,
+      });
+      if (guardError) return { ok: false, error: guardError };
+
+      if (!member.moderatable) {
+        return {
+          ok: false,
+          error: `Tidak bisa timeout ${member.displayName} karena posisi role bot lebih rendah atau sejajar dengannya.`,
+        };
+      }
+
+      const reason = String(args.reason || `Diminta oleh admin bot (${invokerId})`).slice(0, 450);
+      const durationMs = minutes === 0 ? null : minutes * 60 * 1000;
+      await member.timeout(durationMs, reason);
+
+      return {
+        ok: true,
+        action: 'timeout_member',
+        target_user_id: member.id,
+        target_name: member.displayName,
+        duration_minutes: minutes,
+        reason,
+      };
+    }
+
+    case 'ban_member': {
+      if (!botMember.permissions.has(PermissionFlagsBits.BanMembers)) {
+        return { ok: false, error: 'Bot belum punya izin Ban Members di server ini.' };
+      }
+
+      const deleteDays =
+        args.delete_message_days === undefined ? 0 : Number(args.delete_message_days);
+      if (!Number.isInteger(deleteDays) || deleteDays < 0 || deleteDays > 7) {
+        return {
+          ok: false,
+          error: 'delete_message_days harus bilangan bulat antara 0 sampai 7 hari.',
+        };
+      }
+
+      const resolved = await resolveGuildMember(guild, args.target);
+      if (resolved.error) return { ok: false, ...resolved };
+      const { member } = resolved;
+
+      const guardError = validateModerationTarget({
+        targetId: member.id,
+        invokerId,
+        botUserId,
+        guildOwnerId: guild.ownerId,
+      });
+      if (guardError) return { ok: false, error: guardError };
+
+      if (!member.bannable) {
+        return {
+          ok: false,
+          error: `Tidak bisa ban ${member.displayName} karena posisi role bot lebih rendah atau sejajar dengannya.`,
+        };
+      }
+
+      const reason = String(args.reason || `Diminta oleh admin bot (${invokerId})`).slice(0, 450);
+
+      if (confirmed !== true) {
+        const deleteNote = deleteDays > 0 ? ` + hapus riwayat chat ${deleteDays} hari` : '';
+        return queueConfirmation({
+          toolName: 'ban_member',
+          confirmedArgs: { target: member.id, delete_message_days: deleteDays, reason },
+          summary: `Ban permanen **${member.displayName}** (<@${member.id}>)${deleteNote}`,
+          context: { ...context, guild, channel, invokerId, triggerMessageId },
+        });
+      }
+
+      await member.ban({
+        deleteMessageSeconds: deleteDays * 24 * 60 * 60,
+        reason,
+      });
+
+      return {
+        ok: true,
+        action: 'ban_member',
+        target_user_id: member.id,
+        target_name: member.displayName,
+        delete_message_days: deleteDays,
+        reason,
+      };
+    }
+
+    case 'unban_member': {
+      if (!botMember.permissions.has(PermissionFlagsBits.BanMembers)) {
+        return { ok: false, error: 'Bot belum punya izin Ban Members di server ini.' };
+      }
+
+      const raw = String(args.target || '').trim();
+      if (!raw) {
+        return { ok: false, error: 'Target user untuk unban belum disebutkan.' };
+      }
+
+      const reason = String(args.reason || `Diminta oleh admin bot (${invokerId})`).slice(0, 450);
+      const snowflakeId = parseSnowflakeId(raw);
+
+      if (snowflakeId) {
+        try {
+          const user = await guild.bans.remove(snowflakeId, reason);
+          return {
+            ok: true,
+            action: 'unban_member',
+            target_user_id: snowflakeId,
+            target_username: user?.username || snowflakeId,
+            reason,
+          };
+        } catch {
+          return {
+            ok: false,
+            error: `User ID ${snowflakeId} tidak ditemukan dalam daftar ban server ini.`,
+          };
+        }
+      }
+
+      const query = raw.replace(/^@/, '').trim().toLowerCase();
+      const bans = await guild.bans.fetch({ limit: 100 });
+      const matched = bans.filter((ban) => {
+        const username = ban.user.username?.toLowerCase();
+        const globalName = ban.user.globalName?.toLowerCase();
+        return username === query || globalName === query;
+      });
+
+      if (matched.size === 0) {
+        return {
+          ok: false,
+          error: `User "${raw}" tidak ditemukan di daftar ban (coba gunakan user_id pastinya).`,
+        };
+      }
+
+      if (matched.size > 1) {
+        return {
+          ok: false,
+          error: `Ada lebih dari 1 akun yang cocok di daftar ban. Gunakan user_id pastinya.`,
+          candidates: [...matched.values()].map((b) => ({
+            user_id: b.user.id,
+            username: b.user.username,
+          })),
+        };
+      }
+
+      const targetBan = matched.first();
+      await guild.bans.remove(targetBan.user.id, reason);
+
+      return {
+        ok: true,
+        action: 'unban_member',
+        target_user_id: targetBan.user.id,
+        target_username: targetBan.user.username,
+        reason,
+      };
+    }
+
+    case 'purge_messages': {
+      if (!channel || typeof channel.bulkDelete !== 'function') {
+        return { ok: false, error: 'Channel ini tidak mendukung penghapusan pesan massal.' };
+      }
+
+      const permsInChannel = channel.permissionsFor(botMember);
+      if (!permsInChannel?.has(PermissionFlagsBits.ManageMessages)) {
+        return {
+          ok: false,
+          error: 'Bot belum punya izin Manage Messages di channel ini.',
+        };
+      }
+
+      const count = Number(args.count);
+      if (!Number.isInteger(count) || count < 1 || count > 100) {
+        return { ok: false, error: 'count harus berupa bilangan bulat antara 1 sampai 100.' };
+      }
+
+      let targetUserId = null;
+      let targetLabel = null;
+      if (args.target) {
+        const directId = parseSnowflakeId(args.target);
+        if (directId) {
+          targetUserId = directId;
+          targetLabel = `<@${directId}>`;
+        } else {
+          const resolved = await resolveGuildMember(guild, args.target);
+          if (resolved.error) return { ok: false, ...resolved };
+          targetUserId = resolved.member.id;
+          targetLabel = `${resolved.member.displayName} (<@${resolved.member.id}>)`;
+        }
+      }
+
+      const excludedIds = new Set([triggerMessageId, confirmationMessageId].filter(Boolean));
+      const fetchLimit = targetUserId ? 100 : Math.min(count + excludedIds.size + 2, 100);
+      const fetched = await channel.messages.fetch({ limit: fetchLimit });
+
+      const candidates = [...fetched.values()]
+        .filter((msg) => !excludedIds.has(msg.id))
+        .filter((msg) => (!targetUserId ? true : msg.author?.id === targetUserId))
+        .slice(0, count);
+
+      if (candidates.length === 0) {
+        return { ok: false, error: 'Tidak ada pesan yang cocok untuk dihapus.' };
+      }
+
+      if (confirmed !== true) {
+        const filterNote = targetLabel ? ` milik ${targetLabel}` : '';
+        return queueConfirmation({
+          toolName: 'purge_messages',
+          confirmedArgs: {
+            count,
+            ...(targetUserId ? { target: targetUserId } : {}),
+          },
+          summary: `Hapus **${candidates.length} pesan terakhir**${filterNote} di <#${channel.id}>`,
+          context: { ...context, guild, channel, invokerId, triggerMessageId },
+        });
+      }
+
+      const deleted = await channel.bulkDelete(candidates, true);
+      const skippedOld = candidates.length - deleted.size;
+
+      return {
+        ok: true,
+        action: 'purge_messages',
+        deleted_count: deleted.size,
+        skipped_older_than_14_days: skippedOld,
+        filtered_user_id: targetUserId,
+      };
+    }
+
+    default:
+      return { ok: false, error: `Tool "${toolName}" tidak dikenal.` };
+  }
+}
