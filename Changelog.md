@@ -6,6 +6,26 @@ Seluruh catatan perubahan penting pada proyek **Aisyah Discord AI Chatbot** dido
 
 ## [2026-11-28]
 
+### v1.11.0 — Web Control Panel Lokal, Live Chat & Edit Balasan Discord, Dynamic Permissions & IPC
+**Tanggal:** 28 November 2026
+- **Added (`src/utils/fileLock.js`, `src/utils/jsonStore.js`, `src/tools/permissionRegistry.js`, `src/utils/settings.js`, `src/ipc/botIpcServer.js`, `src/bootstrapEnv.js`):**
+  - Menambahkan advisory file lock lintas-proses (`O_CREAT | O_EXCL` + pemulihan *stale lock*) serta atomic JSON store dengan *auto-reload* `mtimeMs + size`, optimistic hash check (`expectedHash`), dan fallback snapshot valid terakhir.
+  - Menggantikan pemisahan statis `PUBLIC_TOOL_NAMES` dengan `data/permissions.json` untuk mengelola seluruh 37 tool Discord (6 kategori), 6 non-tool controls (tombol musik & bypass cooldown), dan `userOverrides`, lengkap dengan 5 Hard Guardrails anti-eskalasi (`super_admin` selalu penuh, 20 tool `highRisk` terkunci OFF untuk `member`, serta wajib konfirmasi `Yes`/`No` bagi `discord_admin` pada 6 aksi destruktif).
+  - Menambahkan `data/settings.json` (bootstrap dari `.env`) untuk mengatur mode channel `all | whitelist | blacklist`, batas riwayat obrolan, timeout & model override AI, durasi cooldown gambar dinamis, TTL konfirmasi, dan batas pemutar musik secara live tanpa restart.
+  - Menambahkan server IPC internal via Unix Domain Socket (`data/runtime/bot-ipc.sock`, `0600`) untuk discovery server/channel/role/member Discord, membaca riwayat pesan channel Discord langsung (`channelMessages`), mengedit/mengirim/menghapus pesan khusus milik Aisyah (`editBotMessage`, `sendBotMessage`, `deleteBotMessage`) dengan `allowedMentions: { parse: [] }`, mengelola konteks RAM `channelHistories` (`getRuntimeHistory`, `updateRuntimeHistory`), kontrol musik aktif, dan telemetri live.
+  - Menambahkan `src/bootstrapEnv.js` agar `.env` terbaru selalu dimuat ulang sebelum modul `config` dievaluasi saat bot dijalankan ulang.
+- **Changed (`src/config.js`, `src/utils/memory.js`, `src/utils/prompt.js`, `src/utils/discord.js`, `src/tools/discordTools.js`, `src/tools/confirmations.js`, `src/tools/imageCooldown.js`, `src/music/player.js`, `src/ai.js`, `src/index.js`):**
+  - Mengintegrasikan `withFileLock()` serta pemeriksaan `mdSha256` pada sinkronisasi dua arah `memory.md` <-> `data/memory.json`.
+  - Menutup celah bypass pada tombol kontrol musik (`InteractionCreate`) agar ikut mengecek kebijakan `permissions.json`, serta memperbarui pesan cooldown gambar agar dinamis mengikuti durasi yang diatur.
+  - Menambahkan helper snapshot & editor konteks percakapan RAM (`getChannelHistoriesSnapshot`, `updateChannelHistoryMessage`) di `src/ai.js`, serta memisahkan `loadConfig()` dari `assertBotConfig()` agar aman diimpor oleh server panel.
+- **Added (`panel/`, `panel/public/`, `ecosystem.config.cjs`, `.github/workflows/deploy.yml`, `.env.example`, `.gitignore`, `README.md`, `package.json`):**
+  - Membangun Web Control Panel super ringan berbasis `node:http` (`panel/server.js`, CLI `npm run panel:password`, `npm run panel`, serta app PM2 `aisyah-panel`), dilengkapi autentikasi `scrypt`, opsional TOTP RFC 6238, brute-force rate limit (`429`), signed HMAC `HttpOnly` cookie, CSRF token, Origin Guard (`X-Panel-Origin-Secret`), backup & rollback atomik 20 versi, editor `.env` dengan secret masking, redaksi secret pada log SSE & audit log, serta sinkronisasi runtime `.env` saat restart bot lokal maupun PM2.
+  - Memperbarui workflow auto-deploy `.github/workflows/deploy.yml` agar me-restart kedua proses PM2 (`discord-ai-bot` dan `aisyah-panel`) dan memperbarui dokumentasi lengkap di `README.md`.
+  - Menambahkan endpoint API Live Chat Discord (`GET /api/discord/channels/:channelId/messages`, `POST`, `PATCH`/`PUT`, `DELETE` dengan guardrail `ONLY_SELF_MESSAGE_EDITABLE`/`ONLY_SELF_MESSAGE_DELETABLE`) serta editor konteks RAM (`GET /api/runtime/history`, `PATCH /api/runtime/history/:channelId/:index`).
+  - Membangun antarmuka SPA zero-build *Editorial Ivory Atelier* (`#FCFBF9` / `#282827` / `#D62028` + 5 font lokal di `panel/public/assets/fonts/` yang masuk `.gitignore`), responsif untuk desktop & mobile (6 menu bottom navigation), bebas `innerHTML` (anti-DOM-XSS), patuh CSP ketat, mencakup 6 halaman utama (`Login`, `Overview + Live Music + Console Log SSE`, `Chat Discord Live + Konteks RAM AI`, `Permissions Matrix`, `Prompt Editor + Copywriting Linter + Backup Diff`, `Memory Manager`, dan `Settings + .env`).
+- **Tests (`test/fileLockAndMemoryConcurrency.test.js`, `test/permissionsAndSettings.test.js`, `test/panelApi.test.js`):**
+  - Memperluas suite pengujian menjadi 45 unit & integration test (konkurensi file lock multi-proses, guardrails 37 tool + bypass tombol musik, UDS IPC end-to-end termasuk live chat & edit balasan bot, keamanan auth/CSRF/Origin Guard, backup/restore, MIME static font + CSP, masking `.env`, dan regresi reload `.env`).
+
 ### v1.10.0 — Profil Karakter Member Terstruktur (`# Data Character Member`) dan Hierarki Memori Berbasis Role
 **Tanggal:** 28 November 2026
 - **Added (`src/utils/memory.js`, `memory.example.md`):**

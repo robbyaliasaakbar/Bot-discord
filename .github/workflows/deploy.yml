@@ -70,11 +70,13 @@ jobs:
           echo "[Deploy] Verifying syntax..."
           npm run check
 
-          echo "[Deploy] Restarting PM2 process..."
+          echo "[Deploy] Restarting PM2 processes..."
           pm2 delete discord-ai-bot > /dev/null 2>&1 || true
-          pm2 start ecosystem.config.cjs
+          pm2 delete aisyah-panel > /dev/null 2>&1 || true
+          pm2 start ecosystem.config.cjs --update-env
           pm2 save
           pm2 status discord-ai-bot
+          pm2 status aisyah-panel
           EOF
 
       - name: Cleanup SSH key
