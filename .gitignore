@@ -7,4 +7,6 @@ prompt.md
 memory.md
 logs/
 *.log
+planning/
+panel/public/assets/fonts/
 .DS_Store
