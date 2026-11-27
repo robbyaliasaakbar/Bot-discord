@@ -8,7 +8,9 @@
   "scripts": {
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
-    "check": "node --check src/index.js src/config.js src/ai.js src/utils/discord.js src/utils/prompt.js src/utils/attachments.js src/utils/memory.js src/tools/discordTools.js src/tools/confirmations.js src/tools/imageCooldown.js src/music/player.js src/ai/images.js",
+    "panel": "node panel/server.js",
+    "panel:password": "node panel/cli/setPassword.js",
+    "check": "node --check src/index.js src/bootstrapEnv.js src/config.js src/ai.js src/ipc/botIpcServer.js src/utils/discord.js src/utils/prompt.js src/utils/attachments.js src/utils/memory.js src/utils/fileLock.js src/utils/jsonStore.js src/utils/settings.js src/tools/permissionRegistry.js src/tools/discordTools.js src/tools/confirmations.js src/tools/imageCooldown.js src/music/player.js src/ai/images.js panel/server.js panel/config.js panel/cli/setPassword.js panel/utils/http.js panel/utils/redact.js panel/middleware/originGuard.js panel/middleware/auth.js panel/services/auditService.js panel/services/backupService.js panel/services/envService.js panel/services/botIpcClient.js panel/services/processManager.js panel/routes/authRoutes.js panel/routes/systemRoutes.js panel/routes/configRoutes.js",
     "test": "node --test"
   },
   "engines": {

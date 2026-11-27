@@ -5,7 +5,17 @@ import {
   joinVoiceChannel,
   VoiceConnectionStatus,
 } from '@discordjs/voice';
-import { createPendingConfirmation } from './confirmations.js';
+import {
+  createPendingConfirmation,
+  DESTRUCTIVE_TOOLS,
+  getConfirmationTtlMs,
+} from './confirmations.js';
+import {
+  evaluateControlAccess,
+  evaluateToolAccess,
+  PUBLIC_DEFAULT_TOOL_NAMES,
+  shouldRequireConfirmation,
+} from './permissionRegistry.js';
 import { acquireImageSlot, completeImageSlot, getImageCooldownMs } from './imageCooldown.js';
 import { editImageWithProvider, generateImageWithProvider } from '../ai/images.js';
 import {
@@ -32,21 +42,8 @@ const defaultVoiceApi = {
   VoiceConnectionStatus,
 };
 
-export const PUBLIC_TOOL_NAMES = new Set([
-  'join_voice_channel',
-  'leave_voice_channel',
-  'play_music',
-  'pause_music',
-  'resume_music',
-  'skip_music',
-  'stop_music',
-  'get_music_queue',
-  'set_music_volume',
-  'set_music_loop',
-  'send_file',
-  'generate_image',
-  'edit_image',
-]);
+export const PUBLIC_TOOL_NAMES = PUBLIC_DEFAULT_TOOL_NAMES;
+export { DESTRUCTIVE_TOOLS };
 
 export const discordTools = [
   {
@@ -1242,6 +1239,7 @@ async function getBotMember(guild) {
 }
 
 function queueConfirmation({ toolName, confirmedArgs, summary, context }) {
+  const ttlMs = context.confirmationTtlMs ?? getConfirmationTtlMs(context.settings);
   const entry = createPendingConfirmation({
     toolName,
     args: confirmedArgs,
@@ -1250,16 +1248,23 @@ function queueConfirmation({ toolName, confirmedArgs, summary, context }) {
     guildId: context.guild.id,
     channelId: context.channel?.id || null,
     triggerMessageId: context.triggerMessageId || null,
+    ttlMs,
   });
 
   if (Array.isArray(context.pendingConfirmations)) {
-    context.pendingConfirmations.push({ id: entry.id, toolName, summary });
+    context.pendingConfirmations.push({
+      id: entry.id,
+      toolName,
+      summary,
+      ttlSeconds: entry.ttlSeconds,
+    });
   }
 
   return {
     ok: true,
     pending_confirmation: true,
     confirmation_id: entry.id,
+    ttl_seconds: entry.ttlSeconds,
     summary,
     instruction:
       'Tombol konfirmasi Yes atau No akan muncul otomatis di bawah balasanmu. Jangan mengaku aksi sudah selesai, jelaskan rencananya secara singkat dan minta pengirim menekan tombol Yes atau No.',
@@ -1270,8 +1275,42 @@ export const publicDiscordTools = discordTools.filter((tool) =>
   PUBLIC_TOOL_NAMES.has(tool.function?.name)
 );
 
-export function getToolsForUser(isAdmin) {
-  return isAdmin ? discordTools : publicDiscordTools;
+export function getToolsForUser(isAdminOrContext) {
+  if (typeof isAdminOrContext === 'boolean') {
+    return isAdminOrContext ? discordTools : publicDiscordTools;
+  }
+
+  if (isAdminOrContext && typeof isAdminOrContext === 'object') {
+    const {
+      authority,
+      userId = null,
+      channelId = null,
+      permissions = null,
+      isBotAdmin: legacyAdmin = false,
+    } = isAdminOrContext;
+
+    if (permissions) {
+      return discordTools.filter((tool) => {
+        const toolName = tool.function?.name;
+        return evaluateToolAccess({
+          toolName,
+          authority,
+          userId,
+          channelId,
+          permissions,
+        }).allowed;
+      });
+    }
+
+    const isElevated =
+      Boolean(authority?.isAuthorizedAdmin) ||
+      authority === 'super_admin' ||
+      authority === 'discord_admin' ||
+      Boolean(legacyAdmin);
+    return isElevated ? discordTools : publicDiscordTools;
+  }
+
+  return publicDiscordTools;
 }
 
 export async function executeDiscordTool(toolName, args = {}, context = {}) {
@@ -1285,6 +1324,8 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
     confirmationMessageId,
     botAdminUserIds,
     confirmed = false,
+    permissions = null,
+    settings = null,
   } = context;
 
   let resolvedInvokerMember = invokerMember || null;
@@ -1301,8 +1342,22 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
   const isSuperAdmin = authority.isSuperAdmin;
   const adminAllowed = authority.isAuthorizedAdmin;
 
-  // Pengaman utama: fail-closed untuk semua tool admin/moderasi; hanya Super Admin & Discord Administrator yang diizinkan
-  if (!adminAllowed && !PUBLIC_TOOL_NAMES.has(toolName)) {
+  // Evaluasi izin tool dinamis (fallback fail-closed ke PUBLIC_TOOL_NAMES jika permissions tidak disertakan)
+  if (permissions) {
+    const access = evaluateToolAccess({
+      toolName,
+      authority,
+      userId: invokerId,
+      channelId: channel?.id || context.channelId || null,
+      permissions,
+    });
+    if (!access.allowed) {
+      return {
+        ok: false,
+        error: access.error,
+      };
+    }
+  } else if (!adminAllowed && !PUBLIC_TOOL_NAMES.has(toolName)) {
     return {
       ok: false,
       error:
@@ -1596,7 +1651,10 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
       const reason = String(args.reason || `Diminta oleh ${authority.roleLabel} (${invokerId}) lewat Aisyah`).slice(0, 450);
       const roleInfo = { id: role.id, name: role.name };
 
-      if (confirmed !== true) {
+      if (
+        confirmed !== true &&
+        shouldRequireConfirmation('delete_role', permissions, authority)
+      ) {
         return queueConfirmation({
           toolName: 'delete_role',
           confirmedArgs: { target: role.id, reason },
@@ -1842,6 +1900,7 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
         return { ok: false, error: 'Gagal memverifikasi data member kamu di server ini.' };
       }
 
+      const musicSettings = context.musicSettings || settings?.music || null;
       const result = await playMusicInGuild({
         guild,
         textChannel: channel,
@@ -1850,10 +1909,17 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
         isAdmin: adminAllowed,
         query: args.query,
         volume: args.volume,
+        musicSettings,
+        controlsPolicy: permissions?.controls || null,
         ...(context.musicDeps || {}),
       });
 
-      if (result.ok && result.show_controls && typeof context.onMusicControls === 'function') {
+      if (
+        result.ok &&
+        result.show_controls &&
+        musicSettings?.controlsEnabled !== false &&
+        typeof context.onMusicControls === 'function'
+      ) {
         context.onMusicControls();
       }
 
@@ -1892,7 +1958,13 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
       if (!permCheck.ok) return permCheck;
 
       const result = skipMusicInGuild(guild.id);
-      if (result.ok && result.show_controls && typeof context.onMusicControls === 'function') {
+      const controlsEnabled = (context.musicSettings || settings?.music)?.controlsEnabled !== false;
+      if (
+        result.ok &&
+        result.show_controls &&
+        controlsEnabled &&
+        typeof context.onMusicControls === 'function'
+      ) {
         context.onMusicControls();
       }
       return result;
@@ -2018,7 +2090,25 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
         return { ok: false, error: 'Deskripsi gambar (prompt) belum diisi.' };
       }
 
-      const slot = acquireImageSlot(invokerId);
+      const bypassCooldown =
+        Boolean(context.bypassImageCooldown) ||
+        (permissions
+          ? evaluateControlAccess({
+              controlName: 'bypass_image_cooldown',
+              authority,
+              userId: invokerId,
+              permissions,
+            }).allowed
+          : false);
+
+      const imageConfig = context.imageConfig || {};
+      const cooldownMs =
+        imageConfig.cooldownMs ??
+        (settings?.media?.imageCooldownSeconds !== undefined
+          ? settings.media.imageCooldownSeconds * 1000
+          : getImageCooldownMs());
+
+      const slot = acquireImageSlot(invokerId, Date.now(), { bypass: bypassCooldown });
       if (!slot.ok) {
         if (typeof context.onHardcodedReply === 'function') {
           context.onHardcodedReply(slot.message, slot);
@@ -2031,8 +2121,6 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
         };
       }
 
-      const imageConfig = context.imageConfig || {};
-      const cooldownMs = imageConfig.cooldownMs ?? getImageCooldownMs();
       const generateFn = context.imageDeps?.generateImage || generateImageWithProvider;
 
       try {
@@ -2054,7 +2142,9 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
           });
         }
 
-        const cooldownInfo = completeImageSlot(invokerId, true, cooldownMs);
+        const cooldownInfo = completeImageSlot(invokerId, true, cooldownMs, Date.now(), {
+          bypass: bypassCooldown,
+        });
         return {
           ok: true,
           action: 'generate_image',
@@ -2065,7 +2155,7 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
           next_available_unix: cooldownInfo.readyAtUnix,
         };
       } catch (err) {
-        completeImageSlot(invokerId, false, cooldownMs);
+        completeImageSlot(invokerId, false, cooldownMs, Date.now(), { bypass: bypassCooldown });
         return {
           ok: false,
           error: err?.message || 'Gagal membuat gambar.',
@@ -2091,7 +2181,25 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
         };
       }
 
-      const slot = acquireImageSlot(invokerId);
+      const bypassCooldown =
+        Boolean(context.bypassImageCooldown) ||
+        (permissions
+          ? evaluateControlAccess({
+              controlName: 'bypass_image_cooldown',
+              authority,
+              userId: invokerId,
+              permissions,
+            }).allowed
+          : false);
+
+      const imageConfig = context.imageConfig || {};
+      const cooldownMs =
+        imageConfig.cooldownMs ??
+        (settings?.media?.imageCooldownSeconds !== undefined
+          ? settings.media.imageCooldownSeconds * 1000
+          : getImageCooldownMs());
+
+      const slot = acquireImageSlot(invokerId, Date.now(), { bypass: bypassCooldown });
       if (!slot.ok) {
         if (typeof context.onHardcodedReply === 'function') {
           context.onHardcodedReply(slot.message, slot);
@@ -2104,8 +2212,6 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
         };
       }
 
-      const imageConfig = context.imageConfig || {};
-      const cooldownMs = imageConfig.cooldownMs ?? getImageCooldownMs();
       const editFn = context.imageDeps?.editImage || editImageWithProvider;
 
       try {
@@ -2129,7 +2235,9 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
           });
         }
 
-        const cooldownInfo = completeImageSlot(invokerId, true, cooldownMs);
+        const cooldownInfo = completeImageSlot(invokerId, true, cooldownMs, Date.now(), {
+          bypass: bypassCooldown,
+        });
         return {
           ok: true,
           action: 'edit_image',
@@ -2140,7 +2248,7 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
           next_available_unix: cooldownInfo.readyAtUnix,
         };
       } catch (err) {
-        completeImageSlot(invokerId, false, cooldownMs);
+        completeImageSlot(invokerId, false, cooldownMs, Date.now(), { bypass: bypassCooldown });
         return {
           ok: false,
           error: err?.message || 'Gagal mengedit gambar.',
@@ -2448,7 +2556,10 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
         was_current_channel: targetChannel.id === channel?.id,
       };
 
-      if (confirmed !== true) {
+      if (
+        confirmed !== true &&
+        shouldRequireConfirmation('delete_channel', permissions, authority)
+      ) {
         return queueConfirmation({
           toolName: 'delete_channel',
           confirmedArgs: { target: targetChannel.id, reason },
@@ -2559,7 +2670,10 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
 
       const reason = String(args.reason || `Diminta oleh ${authority.roleLabel} (${invokerId}) lewat Aisyah`).slice(0, 450);
 
-      if (confirmed !== true) {
+      if (
+        confirmed !== true &&
+        shouldRequireConfirmation('kick_member', permissions, authority)
+      ) {
         return queueConfirmation({
           toolName: 'kick_member',
           confirmedArgs: { target: member.id, reason },
@@ -2664,7 +2778,10 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
 
       const reason = String(args.reason || `Diminta oleh ${authority.roleLabel} (${invokerId}) lewat Aisyah`).slice(0, 450);
 
-      if (confirmed !== true) {
+      if (
+        confirmed !== true &&
+        shouldRequireConfirmation('ban_member', permissions, authority)
+      ) {
         const deleteNote = deleteDays > 0 ? `, sekaligus hapus riwayat chat ${deleteDays} hari` : '';
         return queueConfirmation({
           toolName: 'ban_member',
@@ -2827,7 +2944,10 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
         };
       }
 
-      if (confirmed !== true) {
+      if (
+        confirmed !== true &&
+        shouldRequireConfirmation('purge_messages', permissions, authority)
+      ) {
         const filterNote = targetLabel ? ` milik ${targetLabel}` : '';
         return queueConfirmation({
           toolName: 'purge_messages',
@@ -3125,7 +3245,10 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
         };
       }
 
-      if (confirmed !== true) {
+      if (
+        confirmed !== true &&
+        shouldRequireConfirmation('clear_memories', permissions, authority)
+      ) {
         return queueConfirmation({
           toolName: 'clear_memories',
           confirmedArgs: {},

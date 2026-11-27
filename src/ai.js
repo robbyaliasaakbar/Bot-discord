@@ -1,16 +1,45 @@
 import OpenAI from 'openai';
-import { config } from './config.js';
+import { config, loadConfig } from './config.js';
 import { executeDiscordTool, getToolsForUser } from './tools/discordTools.js';
+import { createPermissionsStore } from './tools/permissionRegistry.js';
 import { formatSystemTime } from './utils/discord.js';
 import { createMemoryStore } from './utils/memory.js';
 import { createPromptLoader } from './utils/prompt.js';
+import { createSettingsStore } from './utils/settings.js';
 
-const client = new OpenAI({
-  apiKey: config.openaiApiKey,
-  baseURL: config.openaiBaseUrl,
-  timeout: config.aiTimeoutMs,
-  maxRetries: 1,
-});
+const openAIClientCache = new Map();
+
+export function getActiveOpenAIClient(settings = null, runtimeConfig = null) {
+  const cfg = runtimeConfig || (config.openaiApiKey && config.openaiBaseUrl ? config : loadConfig());
+  const baseURL = String(cfg.openaiBaseUrl || '').trim();
+  const apiKey = String(cfg.openaiApiKey || '').trim();
+  const timeoutMs = Number(settings?.chat?.aiTimeoutMs) || cfg.aiTimeoutMs || 60_000;
+
+  if (!apiKey || !baseURL) {
+    throw new Error('Konfigurasi OPENAI_BASE_URL atau OPENAI_API_KEY belum tersedia.');
+  }
+
+  const cacheKey = `${baseURL}\0${apiKey}\0${timeoutMs}`;
+  const cached = openAIClientCache.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
+  // Batasi ukuran cache agar hemat RAM jika pengaturan timeout sering diganti
+  if (openAIClientCache.size >= 6) {
+    const oldestKey = openAIClientCache.keys().next().value;
+    openAIClientCache.delete(oldestKey);
+  }
+
+  const instance = new OpenAI({
+    apiKey,
+    baseURL,
+    timeout: timeoutMs,
+    maxRetries: 1,
+  });
+  openAIClientCache.set(cacheKey, instance);
+  return instance;
+}
 
 const promptLoader = createPromptLoader({
   filePath: config.systemPromptFile,
@@ -23,11 +52,37 @@ const memoryStore = createMemoryStore({
   maxEntries: config.maxMemoryEntries,
 });
 
+const permissionsStore = createPermissionsStore({
+  filePath: config.permissionsJsonFile,
+  botAdminUserIds: config.botAdminUserIds,
+});
+
+const settingsStore = createSettingsStore({
+  filePath: config.settingsJsonFile,
+  envConfig: config,
+});
+
 export function getMemoryStore() {
   return memoryStore;
 }
 
+export function getPermissionsStore() {
+  return permissionsStore;
+}
+
+export function getSettingsStore() {
+  return settingsStore;
+}
+
+export function getPromptLoader() {
+  return promptLoader;
+}
+
 export async function syncMemoryStore() {
+  const loadedSettings = await settingsStore.load().catch(() => null);
+  if (loadedSettings?.settings?.memory?.maxEntries) {
+    memoryStore.setMaxEntries(loadedSettings.settings.memory.maxEntries);
+  }
   const synced = await memoryStore.sync();
   const profiles = synced.memberProfiles?.length || 0;
   const entries = synced.entries?.length || 0;
@@ -42,15 +97,203 @@ export async function syncMemoryStore() {
 
 // Menyimpan riwayat obrolan singkat per channel di RAM (dibatasi agar hemat memori di VPS)
 const MAX_TRACKED_CHANNELS = 100;
-const MAX_TOOL_ROUNDS = 8;
+const DEFAULT_MAX_TOOL_ROUNDS = 8;
 const MAX_HISTORY_TEXT_CHARS = 1200;
+const MAX_HISTORY_EDIT_CHARS = 4000;
+const MAX_HISTORY_PREVIEW_CHARS = 160;
 const channelHistories = new Map();
 
+function serializeHistoryContent(content) {
+  if (typeof content === 'string') {
+    return content;
+  }
+  if (Array.isArray(content)) {
+    const parts = [];
+    let imageCount = 0;
+    for (const part of content) {
+      if (!part) continue;
+      if (typeof part === 'string') {
+        if (part) parts.push(part);
+        continue;
+      }
+      if (part.type === 'text' && typeof part.text === 'string') {
+        if (part.text) parts.push(part.text);
+        continue;
+      }
+      if (part.type === 'image_url') {
+        imageCount += 1;
+        continue;
+      }
+      if (typeof part.text === 'string' && part.text) {
+        parts.push(part.text);
+      }
+    }
+    if (imageCount > 0) {
+      parts.push(imageCount === 1 ? '[Gambar terlampir]' : `[${imageCount} gambar terlampir]`);
+    }
+    return parts.join('\n').trim();
+  }
+  if (content === null || content === undefined) {
+    return '';
+  }
+  return String(content);
+}
+
+function buildHistoryPreview(text, maxChars = MAX_HISTORY_PREVIEW_CHARS) {
+  const normalized = String(text || '').replace(/\s+/g, ' ').trim();
+  if (normalized.length <= maxChars) return normalized;
+  return `${normalized.slice(0, maxChars - 3)}...`;
+}
+
+function formatChannelHistorySnapshot(channelId, history) {
+  const entries = Array.isArray(history) ? history : [];
+  return {
+    channelId: String(channelId),
+    messageCount: entries.length,
+    messages: entries.map((entry, index) => {
+      const text = serializeHistoryContent(entry?.content);
+      return {
+        index,
+        role: String(entry?.role || 'user'),
+        contentPreview: buildHistoryPreview(text),
+        content: text,
+      };
+    }),
+  };
+}
+
+export function clearChannelHistory(channelId = null) {
+  if (channelId) {
+    const id = String(channelId).trim();
+    const existed = channelHistories.delete(id);
+    return {
+      ok: true,
+      clearedCount: existed ? 1 : 0,
+      remainingChannels: channelHistories.size,
+    };
+  }
+
+  const count = channelHistories.size;
+  channelHistories.clear();
+  return {
+    ok: true,
+    clearedCount: count,
+    remainingChannels: 0,
+  };
+}
+
+export function getHistoryStats() {
+  return {
+    trackedChannels: channelHistories.size,
+    channelIds: [...channelHistories.keys()],
+  };
+}
+
+export function getChannelHistoriesSnapshot(channelId = null) {
+  if (channelId !== undefined && channelId !== null && String(channelId).trim() !== '') {
+    const id = String(channelId).trim();
+    const history = channelHistories.get(id);
+    return history ? [formatChannelHistorySnapshot(id, history)] : [];
+  }
+
+  return [...channelHistories.entries()].map(([id, history]) =>
+    formatChannelHistorySnapshot(id, history)
+  );
+}
+
+export function updateChannelHistoryMessage(channelId, index, nextContent) {
+  if (typeof channelId !== 'string' || !channelId.trim() || /\0/.test(channelId)) {
+    return {
+      ok: false,
+      code: 'VALIDATION_ERROR',
+      message: 'channelId wajib berupa string yang valid.',
+      details: { field: 'channelId' },
+    };
+  }
+
+  const cleanChannelId = channelId.trim();
+  const history = channelHistories.get(cleanChannelId);
+  if (!history) {
+    return {
+      ok: false,
+      code: 'HISTORY_CHANNEL_NOT_FOUND',
+      message: `Riwayat RAM untuk channel "${cleanChannelId}" tidak ditemukan.`,
+      details: { channelId: cleanChannelId },
+    };
+  }
+
+  if (typeof index !== 'number' || !Number.isInteger(index) || index < 0) {
+    return {
+      ok: false,
+      code: 'VALIDATION_ERROR',
+      message: 'index harus berupa bilangan bulat non-negatif.',
+      details: { field: 'index' },
+    };
+  }
+
+  if (index >= history.length) {
+    return {
+      ok: false,
+      code: 'VALIDATION_ERROR',
+      message: `index ${index} di luar batas riwayat channel (total ${history.length} pesan).`,
+      details: { field: 'index', messageCount: history.length },
+    };
+  }
+
+  if (typeof nextContent !== 'string' || /\0/.test(nextContent)) {
+    return {
+      ok: false,
+      code: 'VALIDATION_ERROR',
+      message: 'content harus berupa string valid tanpa karakter null byte.',
+      details: { field: 'content' },
+    };
+  }
+
+  const trimmedContent = nextContent.trim();
+  if (!trimmedContent) {
+    return {
+      ok: false,
+      code: 'VALIDATION_ERROR',
+      message: 'content tidak boleh kosong.',
+      details: { field: 'content' },
+    };
+  }
+
+  if (trimmedContent.length > MAX_HISTORY_EDIT_CHARS) {
+    return {
+      ok: false,
+      code: 'VALIDATION_ERROR',
+      message: `content maksimal ${MAX_HISTORY_EDIT_CHARS} karakter.`,
+      details: { field: 'content', maxLength: MAX_HISTORY_EDIT_CHARS },
+    };
+  }
+
+  const prevEntry = history[index];
+  history[index] = {
+    role: prevEntry?.role || 'user',
+    content: trimmedContent,
+  };
+
+  const snapshot = formatChannelHistorySnapshot(cleanChannelId, history);
+  return {
+    ok: true,
+    channelId: cleanChannelId,
+    messageCount: snapshot.messageCount,
+    updatedMessage: snapshot.messages[index],
+    messages: snapshot.messages,
+  };
+}
+
 export async function getPromptStatus() {
+  const cfg = config.systemPrompt ? config : loadConfig();
+  promptLoader.setFallbackPrompt(cfg.systemPrompt);
   const result = await promptLoader.load();
   return {
     source: result.source,
     displayPath: promptLoader.displayPath(),
+    sha256: result.sha256,
+    sizeBytes: result.sizeBytes,
+    updatedAt: result.updatedAt,
   };
 }
 
@@ -209,13 +452,24 @@ function formatHistorySummary({
   return lines.join('\n');
 }
 
-function getHistory(channelId) {
-  if (config.maxHistoryMessages === 0) return [];
-  return channelHistories.get(channelId) || [];
+function getHistory(channelId, maxHistoryMessages = config.maxHistoryMessages) {
+  if (!maxHistoryMessages || maxHistoryMessages <= 0) return [];
+  const history = channelHistories.get(channelId) || [];
+  if (history.length <= maxHistoryMessages) return history;
+  const sliced = history.slice(history.length - maxHistoryMessages);
+  while (sliced.length > 0 && sliced[0].role !== 'user') {
+    sliced.shift();
+  }
+  return sliced;
 }
 
-function appendHistory(channelId, userContent, assistantContent) {
-  if (config.maxHistoryMessages === 0) return;
+function appendHistory(
+  channelId,
+  userContent,
+  assistantContent,
+  maxHistoryMessages = config.maxHistoryMessages
+) {
+  if (!maxHistoryMessages || maxHistoryMessages <= 0) return;
 
   let history = channelHistories.get(channelId) || [];
   history.push(
@@ -224,8 +478,8 @@ function appendHistory(channelId, userContent, assistantContent) {
   );
 
   // Potong riwayat lama jika melebihi batas
-  if (history.length > config.maxHistoryMessages) {
-    history = history.slice(history.length - config.maxHistoryMessages);
+  if (history.length > maxHistoryMessages) {
+    history = history.slice(history.length - maxHistoryMessages);
   }
 
   // Pastikan riwayat selalu diawali pesan 'user' (penting untuk beberapa provider/adapter AI)
@@ -244,8 +498,16 @@ function appendHistory(channelId, userContent, assistantContent) {
   }
 }
 
-export function recordConfirmationOutcome(channelId, choiceLabel, outcomeText) {
-  appendHistory(channelId, `[Konfirmasi tombol: ${choiceLabel}]`, outcomeText);
+export function recordConfirmationOutcome(
+  channelId,
+  choiceLabel,
+  outcomeText,
+  maxHistoryMessages = null
+) {
+  const cachedLimit = settingsStore.getCachedSnapshot()?.data?.chat?.maxHistoryMessages;
+  const effectiveLimit =
+    maxHistoryMessages ?? cachedLimit ?? config.maxHistoryMessages;
+  appendHistory(channelId, `[Konfirmasi tombol: ${choiceLabel}]`, outcomeText, effectiveLimit);
 }
 
 /**
@@ -259,6 +521,7 @@ export async function generateReply({
   invokerMember,
   isBotAdmin,
   authorityLevel = isBotAdmin ? 'super_admin' : 'member',
+  authority = null,
   mentionedUsers,
   mentionedRoles,
   mentionedChannels,
@@ -272,6 +535,17 @@ export async function generateReply({
   triggerMessageId,
   botUserId,
 }) {
+  const runtimeCfg = config.openaiApiKey && config.openaiBaseUrl ? config : loadConfig();
+
+  const [loadedSettings, loadedPermissions] = await Promise.all([
+    settingsStore.load(),
+    permissionsStore.load(),
+  ]);
+  const settings = loadedSettings.settings;
+  const permissions = loadedPermissions.policy;
+
+  memoryStore.setMaxEntries(settings.memory.maxEntries);
+
   const relatedUserIds = [
     authorId,
     referencedMessage?.authorId,
@@ -314,6 +588,7 @@ export async function generateReply({
         ]
       : userTextMessage;
 
+  promptLoader.setFallbackPrompt(runtimeCfg.systemPrompt);
   const loadedPrompt = await promptLoader.load();
   if (loadedPrompt.changed) {
     console.log(
@@ -321,25 +596,44 @@ export async function generateReply({
     );
   }
 
-  const history = getHistory(channelId);
+  const maxHistoryMessages = settings.chat.maxHistoryMessages;
+  const maxToolRounds = settings.chat.maxToolRounds || DEFAULT_MAX_TOOL_ROUNDS;
+  const activeModel = settings.chat.openaiModelOverride?.trim() || runtimeCfg.openaiModel;
+  const activeClient = getActiveOpenAIClient(settings, runtimeCfg);
+
+  const history = getHistory(channelId, maxHistoryMessages);
   const messages = [
     { role: 'system', content: loadedPrompt.text },
     ...history,
     { role: 'user', content: userContent },
   ];
 
-  // Defense-in-depth: user biasa hanya mendapat tool publik (voice, musik, file, gambar), admin mendapat semua tool
-  const activeTools = getToolsForUser(isBotAdmin);
+  const resolvedAuthority = authority || {
+    roleLabel: authorityLevel,
+    isSuperAdmin: authorityLevel === 'super_admin',
+    isDiscordAdmin: authorityLevel === 'discord_admin',
+    isAuthorizedAdmin: Boolean(isBotAdmin || authorityLevel === 'super_admin' || authorityLevel === 'discord_admin'),
+  };
+
+  // Defense-in-depth: daftar tool difilter dinamis berdasarkan authority, user, channel, dan permissions.json
+  const activeTools = getToolsForUser({
+    authority: resolvedAuthority,
+    userId: authorId,
+    channelId,
+    permissions,
+  });
   const pendingConfirmations = [];
   const outputAttachments = [];
   let showMusicControls = false;
   let hardcodedReply = null;
 
   let finalReply = '';
+  const cooldownMs = Math.max(0, Number(settings.media.imageCooldownSeconds ?? 60) * 1000);
+  const confirmationTtlMs = Math.max(1000, Number(settings.confirmations.ttlSeconds ?? 60) * 1000);
 
-  for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+  for (let round = 0; round < maxToolRounds; round++) {
     const requestPayload = {
-      model: config.openaiModel,
+      model: activeModel,
       messages,
     };
 
@@ -348,7 +642,7 @@ export async function generateReply({
       requestPayload.tool_choice = 'auto';
     }
 
-    const completion = await client.chat.completions.create(requestPayload);
+    const completion = await activeClient.chat.completions.create(requestPayload);
     const assistantMessage = completion?.choices?.[0]?.message;
 
     if (!assistantMessage) {
@@ -401,21 +695,27 @@ export async function generateReply({
           invokerMember,
           botUserId,
           triggerMessageId,
-          botAdminUserIds: config.botAdminUserIds,
+          botAdminUserIds: runtimeCfg.botAdminUserIds,
           memoryStore,
+          permissions,
+          settings,
+          confirmationTtlMs,
+          musicSettings: settings.music,
           confirmed: false,
           pendingConfirmations,
           inputImages,
           outputAttachments,
           imageConfig: {
-            baseURL: config.openaiImageBaseUrl,
-            apiKey: config.openaiImageApiKey,
-            model: config.openaiImageModel,
-            timeoutMs: Math.max(config.aiTimeoutMs, 90_000),
-            cooldownMs: config.imageCooldownMs,
+            baseURL: runtimeCfg.openaiImageBaseUrl,
+            apiKey: runtimeCfg.openaiImageApiKey,
+            model: runtimeCfg.openaiImageModel,
+            timeoutMs: Math.max(settings.chat.aiTimeoutMs, 90_000),
+            cooldownMs,
           },
           onMusicControls: () => {
-            showMusicControls = true;
+            if (settings.music.controlsEnabled !== false) {
+              showMusicControls = true;
+            }
           },
           onHardcodedReply: (text, meta) => {
             hardcodedReply = { text, meta };
@@ -435,6 +735,9 @@ export async function generateReply({
           showMusicControls: false,
           outputAttachments: [],
           cooldownNotice: hardcodedReply.meta || null,
+          controlsPolicy: permissions.controls,
+          musicControlsEnabled: settings.music.controlsEnabled,
+          confirmationTtlSeconds: settings.confirmations.ttlSeconds,
         };
       }
 
@@ -448,8 +751,8 @@ export async function generateReply({
 
   // Jika setelah batas putaran tool AI belum memberi teks akhir, paksa jawaban ringkasan tanpa tools
   if (!finalReply) {
-    const finalCompletion = await client.chat.completions.create({
-      model: config.openaiModel,
+    const finalCompletion = await activeClient.chat.completions.create({
+      model: activeModel,
       messages,
     });
     finalReply = finalCompletion?.choices?.[0]?.message?.content?.trim() || '';
@@ -476,12 +779,15 @@ export async function generateReply({
     prompt,
   });
 
-  appendHistory(channelId, historyUserSummary, finalReply);
+  appendHistory(channelId, historyUserSummary, finalReply, maxHistoryMessages);
   return {
     text: finalReply,
     pendingConfirmations,
     showMusicControls,
     outputAttachments,
     cooldownNotice: null,
+    controlsPolicy: permissions.controls,
+    musicControlsEnabled: settings.music.controlsEnabled,
+    confirmationTtlSeconds: settings.confirmations.ttlSeconds,
   };
 }

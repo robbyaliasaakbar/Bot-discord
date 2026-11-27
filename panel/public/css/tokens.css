@@ -1,0 +1,67 @@
+:root {
+  /* Core Ivory Atelier Palette */
+  --bg-canvas: #FCFBF9;
+  --bg-paper: #FFFFFF;
+  --bg-linen: #F5F3EE;
+  --bg-muted: #ECE9E2;
+  --bg-ink: #282827;
+  --bg-ink-soft: #363634;
+
+  /* Ink & Contrast Hierarchy */
+  --ink-primary: #282827;
+  --ink-secondary: rgba(40, 40, 39, 0.76);
+  --ink-muted: #6C6B67;
+  --ink-on-dark: #FCFBF9;
+  --ink-on-dark-muted: rgba(252, 251, 249, 0.68);
+
+  /* Single Disciplined Accent */
+  --accent: #D62028;
+  --accent-hover: #B81820;
+  --accent-wash: rgba(214, 32, 40, 0.08);
+  --accent-border: rgba(214, 32, 40, 0.36);
+  --accent-dark-wash: rgba(214, 32, 40, 0.22);
+
+  /* Hairlines & Structural Rules */
+  --border-hairline: rgba(40, 40, 39, 0.12);
+  --border-strong: rgba(40, 40, 39, 0.24);
+  --border-ink: #282827;
+  --border-dark-hairline: rgba(252, 251, 249, 0.14);
+
+  /* Typography Families */
+  --font-display: "LEMONMILK", "Supreme", sans-serif;
+  --font-sans: "Supreme", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-serif: "Charter", Georgia, serif;
+  --font-mono: "ChivoMono", ui-monospace, SFMono-Regular, monospace;
+  --font-label: "Nippo", "Supreme", sans-serif;
+
+  /* Radii & Spacing */
+  --radius-xs: 3px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-pill: 999px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+
+  /* Layout Metrics */
+  --sidebar-width: 248px;
+  --topbar-height: 56px;
+  --bottom-nav-height: 64px;
+
+  /* Shadows (only for elevated overlays) */
+  --shadow-elevated: 0 20px 44px rgba(40, 40, 39, 0.14), 0 2px 8px rgba(40, 40, 39, 0.06);
+  --shadow-toast: 0 10px 26px rgba(40, 40, 39, 0.14);
+
+  /* Z-index Scale */
+  --z-nav: 30;
+  --z-topbar: 40;
+  --z-drawer: 70;
+  --z-modal: 90;
+  --z-toast: 110;
+}
