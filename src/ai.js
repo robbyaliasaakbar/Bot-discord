@@ -1,6 +1,7 @@
 import OpenAI from 'openai';
 import { config } from './config.js';
 import { executeDiscordTool, getToolsForUser } from './tools/discordTools.js';
+import { formatSystemTime } from './utils/discord.js';
 import { createMemoryStore } from './utils/memory.js';
 import { createPromptLoader } from './utils/prompt.js';
 
@@ -86,6 +87,7 @@ function formatUserPrompt({
   authorName,
   isBotAdmin,
   authorityLevel = isBotAdmin ? 'super_admin' : 'member',
+  currentTimeText = formatSystemTime(),
   mentionedUsers,
   mentionedRoles,
   mentionedChannels,
@@ -97,6 +99,7 @@ function formatUserPrompt({
   prompt,
 }) {
   const lines = [
+    `[Waktu server saat ini: ${currentTimeText}]`,
     `[Pengirim: ${authorName} | user_id: ${authorId} | authority_level: ${authorityLevel} | is_bot_admin: ${isBotAdmin}]`,
   ];
 
@@ -148,13 +151,14 @@ function formatHistorySummary({
   authorName,
   isBotAdmin,
   authorityLevel = isBotAdmin ? 'super_admin' : 'member',
+  currentTimeText = formatSystemTime(),
   referencedMessage,
   inputImages,
   inputFiles,
   prompt,
 }) {
   const lines = [
-    `[Pengirim: ${authorName} | user_id: ${authorId} | authority_level: ${authorityLevel} | is_bot_admin: ${isBotAdmin}]`,
+    `[Waktu: ${currentTimeText} | Pengirim: ${authorName} | user_id: ${authorId} | authority_level: ${authorityLevel} | is_bot_admin: ${isBotAdmin}]`,
   ];
   if (referencedMessage) {
     lines.push(`[Membalas pesan dari ${referencedMessage.authorName}]`);
@@ -245,11 +249,14 @@ export async function generateReply({
     relatedUserIds,
   });
 
+  const currentTimeText = formatSystemTime();
+
   const userTextMessage = formatUserPrompt({
     authorId,
     authorName,
     isBotAdmin,
     authorityLevel,
+    currentTimeText,
     mentionedUsers,
     mentionedRoles,
     mentionedChannels,
@@ -426,6 +433,7 @@ export async function generateReply({
     authorName,
     isBotAdmin,
     authorityLevel,
+    currentTimeText,
     referencedMessage,
     inputImages,
     inputFiles,

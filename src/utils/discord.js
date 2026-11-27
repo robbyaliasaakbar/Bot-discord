@@ -154,3 +154,26 @@ export function splitMessage(text, maxLength = 1950) {
 
   return chunks;
 }
+
+/**
+ * Memformat waktu sistem server saat ini dalam Bahasa Indonesia beserta nama zona waktunya.
+ */
+export function formatSystemTime(
+  date = new Date(),
+  timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Jakarta'
+) {
+  const formatted = new Intl.DateTimeFormat('id-ID', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    timeZoneName: 'short',
+    timeZone,
+    hour12: false,
+  }).format(date);
+
+  return `${formatted} (${timeZone})`;
+}

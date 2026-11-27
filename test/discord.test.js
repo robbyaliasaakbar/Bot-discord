@@ -15,6 +15,7 @@ import {
   extractMentionedRoles,
   extractMentionedUsers,
   extractPrompt,
+  formatSystemTime,
   isChannelAllowed,
   splitMessage,
 } from '../src/utils/discord.js';
@@ -1823,6 +1824,17 @@ test('memory.js menyinkronkan memory.md <-> data/memory.json, menjaga proteksi k
   } finally {
     await fs.rm(tempDir, { recursive: true, force: true });
   }
+});
+
+test('formatSystemTime memformat waktu sistem sesuai timezone server dengan rapi', () => {
+  const sampleDate = new Date('2026-11-27T16:56:17.000Z'); // 23:56:17 WIB
+  const formattedWib = formatSystemTime(sampleDate, 'Asia/Jakarta');
+
+  assert.match(formattedWib, /Jumat/);
+  assert.match(formattedWib, /27 November 2026/);
+  assert.match(formattedWib, /23\.56\.17/);
+  assert.match(formattedWib, /WIB/);
+  assert.match(formattedWib, /\(Asia\/Jakarta\)/);
 });
 
 

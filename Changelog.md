@@ -6,6 +6,12 @@ Seluruh catatan perubahan penting pada proyek **Aisyah Discord AI Chatbot** dido
 
 ## [2026-11-27]
 
+### v1.9.1 — Sinkronisasi Jam Sistem Server (`natvps`) pada Konteks AI
+**Tanggal:** 27 November 2026
+- **Added (`src/utils/discord.js`, `src/ai.js`, `test/discord.test.js`):**
+  - Menambahkan helper `formatSystemTime()` yang membaca jam dan zona waktu sistem server (`Asia/Jakarta` / WIB pada `natvps`).
+  - Menyertakan informasi waktu server aktual pada konteks setiap pesan user dan ringkasan riwayat percakapan agar bot selalu mengetahui hari, tanggal, dan jam sekarang secara akurat.
+
 ### v1.9.0 — Sistem Memori Khusus Jangka Panjang Terpisah (`memory.md` <-> `data/memory.json`)
 **Tanggal:** 27 November 2026
 - **Added (`src/utils/memory.js`, `memory.example.md`, `src/config.js`):**
