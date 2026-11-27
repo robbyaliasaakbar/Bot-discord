@@ -136,3 +136,21 @@ npm run dev
 ```
 
 Untuk mengubah kepribadian atau aturan perilaku bot, cukup edit **`prompt.md`** lalu simpan — bot otomatis memuat perubahannya pada chat berikutnya tanpa perlu restart. (`prompt.md` sudah masuk `.gitignore`, jadi tidak akan ikut ter-commit ke repository.)
+
+---
+
+## Auto-Deploy ke VPS (GitHub Actions + PM2)
+
+Workflow `.github/workflows/deploy.yml` berjalan otomatis setiap ada `push` ke branch `main` (atau manual lewat **Actions -> Run workflow**):
+
+1. **Job `test`:** menjalankan `npm ci`, `npm run check`, dan `npm test` di runner GitHub. Jika gagal, proses deploy otomatis dibatalkan.
+2. **Job `deploy`:** masuk lewat SSH menggunakan key khusus deploy (`VPS_SSH_KEY`), menjalankan `git pull --ff-only origin main`, `npm ci --omit=dev`, `npm run check`, lalu merestart proses PM2 `discord-ai-bot` secara berurutan (mencegah dua sesi Discord login bersamaan) dan menyimpan state PM2 (`pm2 save`).
+
+### GitHub Repository Secrets yang Diperlukan
+- `VPS_HOST` — IP/host VPS target
+- `VPS_PORT` — Port SSH VPS
+- `VPS_USER` — User SSH target
+- `VPS_APP_DIR` — Direktori clone repo di VPS (misal `/root/Bot-discord`)
+- `VPS_SSH_KEY` — Private key SSH khusus deploy (public key-nya terdaftar di `~/.ssh/authorized_keys` VPS)
+- `VPS_KNOWN_HOSTS` — Fingerprint host SSH VPS (`ssh-keyscan`) untuk `StrictHostKeyChecking=yes`
+

@@ -6,6 +6,13 @@ Seluruh catatan perubahan penting pada proyek **Aisyah Discord AI Chatbot** dido
 
 ## [2026-11-27]
 
+### v1.7.0 — Auto-Deploy GitHub Actions ke NAT VPS + PM2
+**Tanggal:** 27 November 2026
+- **Added (`.github/workflows/deploy.yml`, `README.md`):**
+  - Menambahkan workflow GitHub Actions otomatis pada setiap `push` ke branch `main` (serta trigger manual `workflow_dispatch`).
+  - Pipeline berjalan 2 tahap: `test` (`npm ci`, `npm run check`, `npm test`) diikuti `deploy` via SSH (`StrictHostKeyChecking=yes`) untuk `git pull --ff-only`, `npm ci --omit=dev`, dan `pm2 restart ecosystem.config.cjs --update-env`.
+  - Menggunakan `concurrency: deploy-natvps` dan `pm2 restart` (bukan `reload`) agar tidak terjadi dua instance bot Discord aktif bersamaan saat update.
+
 ### v1.6.1 — Template `prompt.example.md` & Dokumentasi Proyek
 **Tanggal:** 27 November 2026
 - **Added (`prompt.example.md`, `README.md`, `Changelog.md`):**
