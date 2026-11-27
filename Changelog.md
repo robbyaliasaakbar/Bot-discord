@@ -6,6 +6,15 @@ Seluruh catatan perubahan penting pada proyek **Aisyah Discord AI Chatbot** dido
 
 ## [2026-11-27]
 
+### v1.7.1 — Panduan Kontribusi, PR CI Check, & Lisensi Apache 2.0
+**Tanggal:** 27 November 2026
+- **Added (`CONTRIBUTING.md`, `LICENSE`, `.github/workflows/ci.yml`):**
+  - Menambahkan `CONTRIBUTING.md` berisi aturan Conventional Commits, keamanan file rahasia, dan kewajiban alur Pull Request (PR) + merge manual oleh pemilik repo sebelum memicu auto-deploy di `main`.
+  - Menambahkan `LICENSE` resmi **Apache License 2.0** dan field `"license": "Apache-2.0"` di `package.json`.
+  - Menambahkan workflow `.github/workflows/ci.yml` untuk validasi otomatis (`npm run check` & `npm test`) pada setiap Pull Request ke `main` tanpa akses ke secret deploy.
+- **Updated (`README.md`):**
+  - Menambahkan bagian tautan kontribusi dan lisensi proyek.
+
 ### v1.7.0 — Auto-Deploy GitHub Actions ke NAT VPS + PM2
 **Tanggal:** 27 November 2026
 - **Added (`.github/workflows/deploy.yml`, `README.md`):**

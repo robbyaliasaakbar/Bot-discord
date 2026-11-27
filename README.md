@@ -154,3 +154,11 @@ Workflow `.github/workflows/deploy.yml` berjalan otomatis setiap ada `push` ke b
 - `VPS_SSH_KEY` — Private key SSH khusus deploy (public key-nya terdaftar di `~/.ssh/authorized_keys` VPS)
 - `VPS_KNOWN_HOSTS` — Fingerprint host SSH VPS (`ssh-keyscan`) untuk `StrictHostKeyChecking=yes`
 
+---
+
+## Kontribusi & Lisensi
+
+- **Kontribusi:** Semua perubahan wajib melewati branch terpisah dan **Pull Request** ke `main` (tidak boleh push langsung ke `main`). Baca aturan lengkap di [`CONTRIBUTING.md`](./CONTRIBUTING.md).
+- **Lisensi:** Proyek ini dirilis di bawah lisensi **Apache License 2.0** — lihat berkas [`LICENSE`](./LICENSE).
+
+

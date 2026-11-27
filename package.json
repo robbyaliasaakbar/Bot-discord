@@ -1,6 +1,7 @@
 {
   "name": "discord-ai-chatbot",
   "version": "1.0.0",
+  "license": "Apache-2.0",
   "description": "Discord AI chatbot triggered by @mention using an OpenAI-compatible API",
   "type": "module",
   "main": "src/index.js",
