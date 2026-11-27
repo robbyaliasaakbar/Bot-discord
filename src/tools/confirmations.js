@@ -7,6 +7,7 @@ export const DESTRUCTIVE_TOOLS = new Set([
   'ban_member',
   'delete_role',
   'delete_channel',
+  'clear_memories',
 ]);
 
 export const CONFIRMATION_TTL_MS = 60_000;

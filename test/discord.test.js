@@ -6,6 +6,11 @@ import path from 'node:path';
 import { ChannelType, Collection, PermissionFlagsBits, PermissionsBitField } from 'discord.js';
 import { createPromptLoader } from '../src/utils/prompt.js';
 import {
+  createMemoryStore,
+  parseMemoryMarkdown,
+  renderMemoryMarkdown,
+} from '../src/utils/memory.js';
+import {
   extractMentionedChannels,
   extractMentionedRoles,
   extractMentionedUsers,
@@ -168,8 +173,8 @@ test('validateModerationTarget menolak target bot sendiri, pengirim sendiri, dan
 });
 
 test('getToolsForUser membatasi non-admin hanya pada tool publik (voice, musik, file, gambar) dan menolak tool admin', async () => {
-  assert.equal(discordTools.length, 31);
-  assert.equal(getToolsForUser(true).length, 31);
+  assert.equal(discordTools.length, 35);
+  assert.equal(getToolsForUser(true).length, 35);
   assert.deepEqual(
     getToolsForUser(false).map((t) => t.function.name),
     [
@@ -200,6 +205,10 @@ test('getToolsForUser membatasi non-admin hanya pada tool publik (voice, musik, 
     ['delete_role', { target: 'Member' }],
     ['purge_messages', { count: 5 }],
     ['set_nickname', { target: '123456789012345678', nickname: 'Baru' }],
+    ['save_memory', { content: 'fakta rahasia' }],
+    ['list_memories', {}],
+    ['delete_memory', { query: 'fakta' }],
+    ['clear_memories', {}],
   ]) {
     const res = await executeDiscordTool(toolName, args, {
       invokerId: '999999999999999999',
@@ -1606,6 +1615,214 @@ test('kasta kekuasaan: Discord Administrator punya akses admin ke member biasa, 
   );
 
   clearAllPendingConfirmations();
+});
+
+test('memory.js menyinkronkan memory.md <-> data/memory.json, menjaga proteksi kasta, dan mengenali member lewat user_id meski ganti nickname', async () => {
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'aisyah-memory-test-'));
+  const mdPath = path.join(tempDir, 'memory.md');
+  const jsonPath = path.join(tempDir, 'data', 'memory.json');
+
+  try {
+    const store = createMemoryStore({ mdPath, jsonPath, maxEntries: 50 });
+
+    const superAdminId = '111111111111111111';
+    const discordAdminId = '222222222222222222';
+    const regularMemberId = '333333333333333333';
+    const botAdminUserIds = new Set([superAdminId]);
+
+    const superAdminMember = {
+      id: superAdminId,
+      displayName: 'MasRobby',
+      user: { username: 'ohbor' },
+      permissions: new PermissionsBitField([]),
+    };
+    const discordAdminMember = {
+      id: discordAdminId,
+      displayName: 'AdminServer',
+      user: { username: 'admin1' },
+      permissions: new PermissionsBitField([PermissionFlagsBits.Administrator]),
+    };
+    const targetMember = {
+      id: '444444444444444444',
+      displayName: 'ohJIN',
+      user: { username: 'ohjin' },
+      permissions: new PermissionsBitField([]),
+    };
+    const regularMember = {
+      id: regularMemberId,
+      displayName: 'MemberBiasa',
+      user: { username: 'biasa' },
+      permissions: new PermissionsBitField([]),
+    };
+
+    const fakeGuild = {
+      id: '900000000000000001',
+      ownerId: '999999999999999999',
+      members: {
+        me: { roles: { highest: { name: 'Aisyah', position: 10 } } },
+        fetch: async (id) => {
+          if (id === superAdminId) return superAdminMember;
+          if (id === discordAdminId) return discordAdminMember;
+          if (id === targetMember.id) return targetMember;
+          if (id === regularMemberId) return regularMember;
+          throw new Error('not found');
+        },
+      },
+    };
+
+    // 1. Member biasa DITOLAK saat minta menyimpan atau melihat memori
+    const memberSave = await executeDiscordTool(
+      'save_memory',
+      { content: 'ingat namaku Budi', target_user: regularMemberId },
+      {
+        guild: fakeGuild,
+        invokerId: regularMemberId,
+        invokerMember: regularMember,
+        botAdminUserIds,
+        memoryStore: store,
+      }
+    );
+    assert.equal(memberSave.ok, false);
+    assert.match(memberSave.error, /Akses ditolak/);
+
+    // 2. Super Admin menyimpan fakta tentang @ohJIN -> otomatis terikat ke user_id + sinkron ke memory.md dan data/memory.json
+    const superSave = await executeDiscordTool(
+      'save_memory',
+      {
+        content: 'Panggilannya Bang Jaka, jago backend Node.js.',
+        target_user: `<@${targetMember.id}>`,
+        category: 'member',
+      },
+      {
+        guild: fakeGuild,
+        invokerId: superAdminId,
+        invokerMember: superAdminMember,
+        botAdminUserIds,
+        memoryStore: store,
+      }
+    );
+    assert.equal(superSave.ok, true);
+    assert.equal(superSave.memory.userId, targetMember.id);
+    assert.equal(superSave.memory.lock, 'super_admin');
+
+    const mdContent = await fs.readFile(mdPath, 'utf8');
+    const jsonContent = JSON.parse(await fs.readFile(jsonPath, 'utf8'));
+    assert.match(mdContent, new RegExp(targetMember.id));
+    assert.equal(jsonContent.entries.length, 1);
+    assert.equal(jsonContent.entries[0].userId, targetMember.id);
+
+    // 3. Member ganti nickname jadi "NamaBaru123", Aisyah tetap mengenalinya lewat user_id!
+    targetMember.displayName = 'NamaBaru123';
+    const ctx = await store.getMemoryContext({
+      guildId: fakeGuild.id,
+      relatedUserIds: [targetMember.id],
+    });
+    assert.equal(ctx.matchedUsersCount, 1);
+    assert.match(ctx.text, /Bang Jaka/);
+    assert.match(ctx.text, new RegExp(`user_id:${targetMember.id}`));
+
+    // 4. Discord Admin tidak boleh menghapus atau mengedit catatan yang dikunci Super Admin
+    const adminDeleteBlocked = await executeDiscordTool(
+      'delete_memory',
+      { memory_id: superSave.memory.id },
+      {
+        guild: fakeGuild,
+        invokerId: discordAdminId,
+        invokerMember: discordAdminMember,
+        botAdminUserIds,
+        memoryStore: store,
+      }
+    );
+    assert.equal(adminDeleteBlocked.ok, false);
+    assert.match(adminDeleteBlocked.error, /Super Admin/);
+
+    // 5. Discord Admin boleh menambah dan menghapus catatannya sendiri
+    const adminSave = await executeDiscordTool(
+      'save_memory',
+      { content: 'Jadwal mabar setiap Sabtu malam jam 20:00', category: 'event' },
+      {
+        guild: fakeGuild,
+        invokerId: discordAdminId,
+        invokerMember: discordAdminMember,
+        botAdminUserIds,
+        memoryStore: store,
+      }
+    );
+    assert.equal(adminSave.ok, true);
+    assert.equal(adminSave.memory.lock, 'admin');
+
+    // 6. Edit manual memory.md langsung -> data/memory.json otomatis sinkron ulang saat dibaca!
+    const appendedMd =
+      (await fs.readFile(mdPath, 'utf8')) +
+      '\n- <@555555555555555555> ini Mbak Sinta, koordinator event.\n';
+    await fs.writeFile(mdPath, appendedMd, 'utf8');
+    // Ubah mtime agar pasti terdeteksi berbeda di filesystem cepat
+    const futureDate = new Date(Date.now() + 5000);
+    await fs.utimes(mdPath, futureDate, futureDate);
+
+    const listAfterManualEdit = await executeDiscordTool(
+      'list_memories',
+      {},
+      {
+        guild: fakeGuild,
+        invokerId: discordAdminId,
+        invokerMember: discordAdminMember,
+        botAdminUserIds,
+        memoryStore: store,
+      }
+    );
+    assert.equal(listAfterManualEdit.ok, true);
+    assert.equal(listAfterManualEdit.total, 3);
+    const manualItem = listAfterManualEdit.memories.find((m) => m.user_id === '555555555555555555');
+    assert.ok(manualItem);
+    assert.equal(manualItem.lock, 'super_admin');
+    assert.match(manualItem.content, /Mbak Sinta/);
+
+    // Pastikan data/memory.json ikut terbarui sesuai editan memory.md
+    const updatedJson = JSON.parse(await fs.readFile(jsonPath, 'utf8'));
+    assert.equal(updatedJson.entries.length, 3);
+
+    // 7. clear_memories oleh Discord Admin wajib konfirmasi Yes/No & hanya menghapus catatan admin (melindungi Super Admin)
+    clearAllPendingConfirmations();
+    const clearPending = await executeDiscordTool(
+      'clear_memories',
+      {},
+      {
+        guild: fakeGuild,
+        invokerId: discordAdminId,
+        invokerMember: discordAdminMember,
+        botAdminUserIds,
+        memoryStore: store,
+        confirmed: false,
+      }
+    );
+    assert.equal(clearPending.ok, true);
+    assert.equal(clearPending.pending_confirmation, true);
+
+    const clearConfirmed = await executeDiscordTool(
+      'clear_memories',
+      {},
+      {
+        guild: fakeGuild,
+        invokerId: discordAdminId,
+        invokerMember: discordAdminMember,
+        botAdminUserIds,
+        memoryStore: store,
+        confirmed: true,
+      }
+    );
+    assert.equal(clearConfirmed.ok, true);
+    assert.equal(clearConfirmed.deleted_count, 1);
+    assert.equal(clearConfirmed.skipped_super_admin_locked, 2);
+
+    // Pastikan round-trip render -> parse konsisten
+    const parsedBack = parseMemoryMarkdown(renderMemoryMarkdown(updatedJson.entries));
+    assert.equal(parsedBack.length, 3);
+
+    clearAllPendingConfirmations();
+  } finally {
+    await fs.rm(tempDir, { recursive: true, force: true });
+  }
 });
 
 

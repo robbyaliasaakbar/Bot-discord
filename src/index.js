@@ -8,7 +8,13 @@ import {
 } from 'discord.js';
 import { getVoiceConnections } from '@discordjs/voice';
 import { config } from './config.js';
-import { generateReply, getPromptStatus, recordConfirmationOutcome } from './ai.js';
+import {
+  generateReply,
+  getMemoryStore,
+  getPromptStatus,
+  recordConfirmationOutcome,
+  syncMemoryStore,
+} from './ai.js';
 import { executeDiscordTool, getCallerAuthority } from './tools/discordTools.js';
 import {
   buildImageCooldownMessage,
@@ -130,6 +136,13 @@ function formatConfirmedOutcome(entry, result) {
       return `✅ **Selesai:** Role **${result.deleted_role?.name}** berhasil dihapus.`;
     case 'delete_channel':
       return `✅ **Selesai:** Channel **#${result.deleted_channel?.name}** berhasil dihapus.`;
+    case 'clear_memories': {
+      const lockNote =
+        result.skipped_super_admin_locked > 0
+          ? ` (${result.skipped_super_admin_locked} catatan Super Admin tetap dilindungi)`
+          : '';
+      return `✅ **Selesai:** **${result.deleted_count}** catatan memori server berhasil dihapus${lockNote}.`;
+    }
     default:
       return `✅ **Selesai:** ${entry.summary}`;
   }
@@ -144,6 +157,16 @@ client.once(Events.ClientReady, async (readyClient) => {
     console.log(`[Prompt] Dimuat dari ${promptStatus.displayPath} (auto-reload aktif).`);
   } else {
     console.log('[Prompt] Memakai fallback BOT_SYSTEM_PROMPT (file prompt belum diisi/tidak ditemukan).');
+  }
+
+  const memStatus = await syncMemoryStore().catch((err) => {
+    console.error('[Memory Sync Error]', err?.message || err);
+    return null;
+  });
+  if (memStatus) {
+    console.log(
+      `[Memory] Memori khusus siap (${memStatus.total} catatan tersinkron: memory.md -> data/memory.json).`
+    );
   }
 
   if (config.botAdminUserIds.size === 0) {
@@ -631,6 +654,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
       triggerMessageId: entry.triggerMessageId,
       confirmationMessageId: interaction.message?.id,
       botAdminUserIds: config.botAdminUserIds,
+      memoryStore: getMemoryStore(),
       confirmed: true,
     });
 

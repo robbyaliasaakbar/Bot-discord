@@ -64,6 +64,13 @@ export const config = {
   systemPromptFile: process.env.SYSTEM_PROMPT_FILE?.trim()
     ? path.resolve(process.cwd(), process.env.SYSTEM_PROMPT_FILE.trim())
     : path.join(projectRoot, 'prompt.md'),
+  memoryMdFile: process.env.MEMORY_MD_FILE?.trim()
+    ? path.resolve(process.cwd(), process.env.MEMORY_MD_FILE.trim())
+    : path.join(projectRoot, 'memory.md'),
+  memoryJsonFile: process.env.MEMORY_JSON_FILE?.trim()
+    ? path.resolve(process.cwd(), process.env.MEMORY_JSON_FILE.trim())
+    : path.join(projectRoot, 'data', 'memory.json'),
+  maxMemoryEntries: parsePositiveInt(process.env.MAX_MEMORY_ENTRIES, 100),
   ytdlpPath:
     process.env.YTDLP_PATH?.trim() || (fs.existsSync(localYtdlpPath) ? localYtdlpPath : 'yt-dlp'),
   ffmpegPath: process.env.FFMPEG_PATH?.trim() || 'ffmpeg',

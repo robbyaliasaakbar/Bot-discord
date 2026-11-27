@@ -6,6 +6,19 @@ Seluruh catatan perubahan penting pada proyek **Aisyah Discord AI Chatbot** dido
 
 ## [2026-11-27]
 
+### v1.9.0 — Sistem Memori Khusus Jangka Panjang Terpisah (`memory.md` <-> `data/memory.json`)
+**Tanggal:** 27 November 2026
+- **Added (`src/utils/memory.js`, `memory.example.md`, `src/config.js`):**
+  - Menambahkan sistem memori khusus jangka panjang yang terpisah sepenuhnya dari `prompt.md` dan `channelHistories`.
+  - Mendukung sinkronisasi dua arah: pemilik bot dapat mengedit teks mentah langsung di `memory.md` (otomatis dikompilasi ke `data/memory.json`), dan Aisyah membaca data terstruktur dari `data/memory.json`.
+  - Pengikatan otomatis profil member ke `user_id` saat mencatat lewat `@mention` atau `reply` sehingga bot tetap mengenali member meski mengganti nickname/display name.
+- **Added (4 Tool Memori Khusus Admin — `src/tools/discordTools.js`, `src/tools/confirmations.js`, `src/ai.js`, `src/index.js`):**
+  - Menambahkan `save_memory`, `list_memories`, `delete_memory`, dan `clear_memories` *(dengan konfirmasi tombol Yes/No)* khusus untuk Super Admin dan Administrator Discord (member biasa ditolak keras).
+  - Catatan berstatus `lock:super_admin` (termasuk baris yang ditulis manual di `memory.md`) tidak dapat diubah atau dihapus oleh Administrator Discord.
+- **Updated (`.gitignore`, `.env.example`, `prompt.md`, `prompt.example.md`, `README.md`, `test/discord.test.js`):**
+  - Memasukkan `memory.md` dan `data/` ke `.gitignore` agar catatan komunitas tetap privat di lokal/VPS.
+  - Menambah unit test parser/sinkronisasi dua arah, proteksi kasta memori, dan pengenalan `user_id` lintas perubahan nickname.
+
 ### v1.8.0 — Kasta Otoritas: Super Admin (`BOT_ADMIN_USER_IDS`) > Administrator Discord
 **Tanggal:** 27 November 2026
 - **Added (`src/tools/discordTools.js`, `src/ai.js`, `src/index.js`):**

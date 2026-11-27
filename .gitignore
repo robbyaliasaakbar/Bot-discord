@@ -1,8 +1,10 @@
 node_modules/
 bin/
+data/
 .env
 .env.local
 prompt.md
+memory.md
 logs/
 *.log
 .DS_Store

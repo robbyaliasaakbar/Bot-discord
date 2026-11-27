@@ -8,7 +8,7 @@
   "scripts": {
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
-    "check": "node --check src/index.js src/config.js src/ai.js src/utils/discord.js src/utils/prompt.js src/utils/attachments.js src/tools/discordTools.js src/tools/confirmations.js src/tools/imageCooldown.js src/music/player.js src/ai/images.js",
+    "check": "node --check src/index.js src/config.js src/ai.js src/utils/discord.js src/utils/prompt.js src/utils/attachments.js src/utils/memory.js src/tools/discordTools.js src/tools/confirmations.js src/tools/imageCooldown.js src/music/player.js src/ai/images.js",
     "test": "node --test"
   },
   "engines": {

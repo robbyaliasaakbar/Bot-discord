@@ -1,6 +1,7 @@
 import OpenAI from 'openai';
 import { config } from './config.js';
 import { executeDiscordTool, getToolsForUser } from './tools/discordTools.js';
+import { createMemoryStore } from './utils/memory.js';
 import { createPromptLoader } from './utils/prompt.js';
 
 const client = new OpenAI({
@@ -14,6 +15,25 @@ const promptLoader = createPromptLoader({
   filePath: config.systemPromptFile,
   fallbackPrompt: config.systemPrompt,
 });
+
+const memoryStore = createMemoryStore({
+  mdPath: config.memoryMdFile,
+  jsonPath: config.memoryJsonFile,
+  maxEntries: config.maxMemoryEntries,
+});
+
+export function getMemoryStore() {
+  return memoryStore;
+}
+
+export async function syncMemoryStore() {
+  const synced = await memoryStore.sync();
+  return {
+    total: synced.entries.length,
+    mdPath: config.memoryMdFile,
+    jsonPath: config.memoryJsonFile,
+  };
+}
 
 // Menyimpan riwayat obrolan singkat per channel di RAM (dibatasi agar hemat memori di VPS)
 const MAX_TRACKED_CHANNELS = 100;
@@ -70,6 +90,7 @@ function formatUserPrompt({
   mentionedRoles,
   mentionedChannels,
   referencedMessage,
+  memoryContextText,
   inputImages,
   inputFiles,
   attachmentWarnings,
@@ -100,6 +121,10 @@ function formatUserPrompt({
     lines.push(
       `[Membalas pesan dari ${referencedMessage.authorName} (user_id: ${referencedMessage.authorId}): "${referencedMessage.content}"]`
     );
+  }
+
+  if (memoryContextText) {
+    lines.push(memoryContextText);
   }
 
   const attachmentSections = buildAttachmentContext({
@@ -209,6 +234,17 @@ export async function generateReply({
   triggerMessageId,
   botUserId,
 }) {
+  const relatedUserIds = [
+    authorId,
+    referencedMessage?.authorId,
+    ...(mentionedUsers || []).map((u) => u.id),
+  ].filter((id) => id && id !== 'unknown');
+
+  const memoryContext = await memoryStore.getMemoryContext({
+    guildId: guild?.id,
+    relatedUserIds,
+  });
+
   const userTextMessage = formatUserPrompt({
     authorId,
     authorName,
@@ -218,6 +254,7 @@ export async function generateReply({
     mentionedRoles,
     mentionedChannels,
     referencedMessage,
+    memoryContextText: memoryContext.text,
     inputImages,
     inputFiles,
     attachmentWarnings,
@@ -323,6 +360,7 @@ export async function generateReply({
           botUserId,
           triggerMessageId,
           botAdminUserIds: config.botAdminUserIds,
+          memoryStore,
           confirmed: false,
           pendingConfirmations,
           inputImages,

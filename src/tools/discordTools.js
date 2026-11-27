@@ -726,6 +726,99 @@ export const discordTools = [
       },
     },
   },
+  {
+    type: 'function',
+    function: {
+      name: 'save_memory',
+      description:
+        'Menyimpan atau memperbarui catatan memori jangka panjang Aisyah (terpisah dari system prompt, tersimpan di memory.md & data/memory.json). Wajib isi target_user jika catatan membahas member tertentu agar terikat ke user_id meski member ganti nickname.',
+      parameters: {
+        type: 'object',
+        properties: {
+          content: {
+            type: 'string',
+            description:
+              'Isi fakta atau catatan yang harus diingat Aisyah (contoh: "Panggilannya Bang Jaka, jago backend Node.js").',
+          },
+          target_user: {
+            type: 'string',
+            description:
+              'Opsional namun wajib jika tentang member: User ID Discord, mention <@id>, atau username/nama tampilan member agar catatan terikat permanen ke user_id.',
+          },
+          category: {
+            type: 'string',
+            enum: ['member', 'rule', 'event', 'fact', 'general'],
+            description: 'Kategori catatan (default: member jika target_user diisi, selain itu general).',
+          },
+          memory_id: {
+            type: 'string',
+            description: 'Opsional: ID catatan lama (misal mem_abc123) jika ingin memperbarui catatan yang sudah ada.',
+          },
+          scope: {
+            type: 'string',
+            enum: ['server', 'global'],
+            description: 'Cakupan memori: "server" (default) atau "global" (khusus Super Admin).',
+          },
+        },
+        required: ['content'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_memories',
+      description:
+        'Melihat daftar catatan memori khusus Aisyah yang tersimpan di data/memory.json untuk server ini (dan global).',
+      parameters: {
+        type: 'object',
+        properties: {
+          target_user: {
+            type: 'string',
+            description: 'Opsional: filter memori milik member tertentu (user_id, mention, atau nama).',
+          },
+          category: {
+            type: 'string',
+            enum: ['member', 'rule', 'event', 'fact', 'general'],
+            description: 'Opsional: filter berdasarkan kategori catatan.',
+          },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'delete_memory',
+      description:
+        'Menghapus satu catatan memori khusus Aisyah berdasarkan memory_id atau kata kunci.',
+      parameters: {
+        type: 'object',
+        properties: {
+          memory_id: {
+            type: 'string',
+            description: 'ID catatan memori yang akan dihapus (misal mem_abc123).',
+          },
+          query: {
+            type: 'string',
+            description: 'Kata kunci atau user_id jika tidak menyebutkan memory_id.',
+          },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'clear_memories',
+      description:
+        'Menghapus seluruh catatan memori di server ini (memerlukan konfirmasi tombol Yes/No; catatan milik Super Admin tetap dilindungi jika dijalankan oleh Administrator biasa).',
+      parameters: {
+        type: 'object',
+        properties: {},
+      },
+    },
+  },
 ];
 
 export function isBotAdmin(userId, botAdminUserIds) {
@@ -2685,6 +2778,179 @@ export async function executeDiscordTool(toolName, args = {}, context = {}) {
         skipped_older_than_14_days: skippedOld,
         skipped_protected_super_admin: skippedProtectedSuperAdmin,
         filtered_user_id: targetUserId,
+      };
+    }
+
+    case 'save_memory': {
+      const store = context.memoryStore;
+      if (!store) {
+        return { ok: false, error: 'Penyimpanan memori khusus belum dikonfigurasi.' };
+      }
+
+      const scope = args.scope === 'global' ? 'global' : 'server';
+      if (scope === 'global' && !isSuperAdmin) {
+        return {
+          ok: false,
+          error: 'Hanya Super Admin pemilik bot yang boleh menyimpan memori global lintas server.',
+        };
+      }
+
+      let linkedUserId = null;
+      let linkedUserDisplay = null;
+      if (args.target_user) {
+        const directId = parseSnowflakeId(args.target_user);
+        if (directId) {
+          linkedUserId = directId;
+          const fetchedMember = await guild.members.fetch(directId).catch(() => null);
+          linkedUserDisplay = fetchedMember?.displayName || null;
+        } else {
+          const resolved = await resolveGuildMember(guild, args.target_user);
+          if (resolved.error) return { ok: false, ...resolved };
+          linkedUserId = resolved.member.id;
+          linkedUserDisplay = resolved.member.displayName;
+        }
+      } else {
+        const inlineMatch = String(args.content || '').match(/<@!?(\d{17,20})>/);
+        if (inlineMatch) {
+          linkedUserId = inlineMatch[1];
+        }
+      }
+
+      const invokerName =
+        resolvedInvokerMember?.displayName ||
+        resolvedInvokerMember?.user?.username ||
+        String(invokerId);
+
+      const saved = await store.saveMemory({
+        id: args.memory_id || null,
+        guildId: scope === 'global' ? 'global' : guild.id,
+        category: args.category || (linkedUserId ? 'member' : 'general'),
+        userId: linkedUserId,
+        content: args.content,
+        invokerName,
+        isSuperAdmin,
+      });
+
+      if (!saved.ok) return saved;
+
+      return {
+        ok: true,
+        action: 'save_memory',
+        status: saved.action,
+        memory: saved.entry,
+        linked_user_display: linkedUserDisplay,
+      };
+    }
+
+    case 'list_memories': {
+      const store = context.memoryStore;
+      if (!store) {
+        return { ok: false, error: 'Penyimpanan memori khusus belum dikonfigurasi.' };
+      }
+
+      let filterUserId = null;
+      if (args.target_user) {
+        const directId = parseSnowflakeId(args.target_user);
+        if (directId) {
+          filterUserId = directId;
+        } else {
+          const resolved = await resolveGuildMember(guild, args.target_user);
+          if (resolved.error) return { ok: false, ...resolved };
+          filterUserId = resolved.member.id;
+        }
+      }
+
+      const list = await store.listMemories({
+        guildId: guild.id,
+        userId: filterUserId,
+        category: args.category || null,
+      });
+
+      return {
+        ok: true,
+        total: list.length,
+        memories: list.map((item) => ({
+          id: item.id,
+          scope: item.guildId === 'global' ? 'global' : 'server',
+          category: item.category,
+          user_id: item.userId,
+          lock: item.lock,
+          content: item.content,
+          created_by: item.createdBy,
+        })),
+      };
+    }
+
+    case 'delete_memory': {
+      const store = context.memoryStore;
+      if (!store) {
+        return { ok: false, error: 'Penyimpanan memori khusus belum dikonfigurasi.' };
+      }
+
+      let query = args.query ? String(args.query).trim() : null;
+      if (query) {
+        const parsedId = parseSnowflakeId(query);
+        if (parsedId) query = parsedId;
+      }
+
+      const res = await store.deleteMemory({
+        id: args.memory_id || null,
+        query,
+        guildId: guild.id,
+        isSuperAdmin,
+      });
+      if (!res.ok) return res;
+
+      return {
+        ok: true,
+        action: 'delete_memory',
+        deleted_memory: res.deleted,
+      };
+    }
+
+    case 'clear_memories': {
+      const store = context.memoryStore;
+      if (!store) {
+        return { ok: false, error: 'Penyimpanan memori khusus belum dikonfigurasi.' };
+      }
+
+      const current = await store.listMemories({ guildId: guild.id });
+      const serverEntries = current.filter((e) => e.guildId === guild.id);
+      const deletable = serverEntries.filter(
+        (e) => isSuperAdmin || e.lock !== 'super_admin'
+      );
+
+      if (deletable.length === 0) {
+        return {
+          ok: false,
+          error:
+            serverEntries.length > 0
+              ? 'Tidak ada catatan memori yang boleh dihapus (seluruh catatan dikunci oleh Super Admin).'
+              : 'Memori khusus server ini masih kosong.',
+        };
+      }
+
+      if (confirmed !== true) {
+        return queueConfirmation({
+          toolName: 'clear_memories',
+          confirmedArgs: {},
+          summary: `Hapus **${deletable.length} catatan memori** di server ini`,
+          context: { ...context, guild, channel, invokerId, triggerMessageId },
+        });
+      }
+
+      const res = await store.clearMemories({
+        guildId: guild.id,
+        scope: 'server',
+        isSuperAdmin,
+      });
+      if (!res.ok) return res;
+
+      return {
+        ok: true,
+        action: 'clear_memories',
+        deleted_count: res.deleted_count,
+        skipped_super_admin_locked: res.skipped_super_admin_locked,
       };
     }
 
