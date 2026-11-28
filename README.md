@@ -131,6 +131,7 @@ Antarmuka manajemen terpisah di `http://127.0.0.1:3100` (`npm run panel` atau PM
 | `OPENAI_MODEL` | Ya | Nama/alias model chat & multimodal yang mendukung tool calling. |
 | `BOT_ADMIN_USER_IDS` | Disarankan | Daftar Discord User ID Super Admin bot (pisahkan koma). Kosong = semua tool admin nonaktif. |
 | `ALLOWED_CHANNEL_IDS` | Opsional | Daftar ID channel awal untuk bootstrap `data/settings.json` (pisahkan koma). Kosong = semua channel. |
+| `ALLOWED_BOT_USER_IDS` | Opsional | Daftar User ID bot lain yang diizinkan mendapat respons saat men-tag Aisyah (pisahkan koma). Kosong = semua bot diabaikan. |
 | `SYSTEM_PROMPT_FILE` | Opsional | Path file prompt kustom (default: `./prompt.md`). |
 | `BOT_SYSTEM_PROMPT` | Opsional | Fallback prompt jika `prompt.md` tidak ada atau kosong. |
 | `MEMORY_MD_FILE` | Opsional | Path file Markdown memori khusus yang dapat diedit manual (default: `./memory.md`). |

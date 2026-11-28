@@ -892,7 +892,21 @@ export function isDiscordAdministrator(member, guild) {
   return Boolean(member.permissions?.has?.(PermissionFlagsBits.Administrator));
 }
 
-export function getCallerAuthority({ invokerId, invokerMember, guild, botAdminUserIds }) {
+export function getCallerAuthority({
+  invokerId,
+  invokerMember,
+  guild,
+  botAdminUserIds,
+  isBot = Boolean(invokerMember?.user?.bot),
+}) {
+  if (isBot) {
+    return {
+      isAuthorizedAdmin: false,
+      isSuperAdmin: false,
+      isDiscordAdmin: false,
+      roleLabel: 'member',
+    };
+  }
   const isSuperAdmin = isBotAdmin(invokerId, botAdminUserIds);
   if (isSuperAdmin) {
     return {

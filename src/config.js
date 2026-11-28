@@ -110,6 +110,7 @@ export function loadConfig(env = process.env, { cwd = process.cwd() } = {}) {
     maxHistoryMessages: parseNonNegativeInt(env.MAX_HISTORY_MESSAGES, 10),
     aiTimeoutMs: parsePositiveInt(env.AI_TIMEOUT_MS, 60000),
     allowedChannelIds: parseIdSet(env.ALLOWED_CHANNEL_IDS),
+    allowedBotUserIds: parseIdSet(env.ALLOWED_BOT_USER_IDS),
     botAdminUserIds: parseIdSet(env.BOT_ADMIN_USER_IDS),
 
     // Konfigurasi Panel Web (placeholder untuk proses panel terpisah)

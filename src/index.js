@@ -61,10 +61,12 @@ import {
   stopMusicPlayback,
 } from './music/player.js';
 import {
+  createBotLoopGuard,
   extractMentionedChannels,
   extractMentionedRoles,
   extractMentionedUsers,
   extractPrompt,
+  isBotSenderAllowed,
   isChannelAllowed,
   splitMessage,
 } from './utils/discord.js';
@@ -94,6 +96,7 @@ setMusicRuntimeHooks({
 });
 
 const activeStopwatchTimers = new Set();
+const botLoopGuard = createBotLoopGuard();
 
 function resolveMusicControlTarget(musicAction, guildId) {
   switch (musicAction) {
@@ -262,14 +265,28 @@ client.once(Events.ClientReady, async (readyClient) => {
   } else {
     console.log('[Filter] Mode channel: semua channel diizinkan.');
   }
+
+  if (Array.isArray(chatCfg?.allowedBotUserIds) && chatCfg.allowedBotUserIds.length > 0) {
+    console.log(
+      `[Filter] Whitelist bot aktif untuk ${chatCfg.allowedBotUserIds.length} bot (rem anti-loop maks ${chatCfg.botMaxConsecutiveReplies ?? 3} balasan beruntun).`
+    );
+  } else {
+    console.log('[Filter] Whitelist bot kosong: seluruh pesan dari bot lain diabaikan.');
+  }
 });
 
 client.on(Events.MessageCreate, async (message) => {
-  // 1. Abaikan pesan dari bot lain atau pesan sistem
-  if (message.author.bot || message.system) return;
+  // 1. Abaikan pesan sistem, webhook, dan pesan dari diri sendiri
+  if (message.system || message.webhookId) return;
+  if (client.user && message.author?.id === client.user.id) return;
 
   // 2. Pastikan hanya memproses pesan di server (guild)
   if (!message.inGuild()) return;
+
+  const isFromBot = Boolean(message.author?.bot);
+  if (!isFromBot) {
+    botLoopGuard.recordHumanMessage(message.channelId);
+  }
 
   // 3. Cek apakah bot benar-benar di-mention (abaikan @everyone, @here, dan mention role)
   const isMentioned = message.mentions.has(client.user, {
@@ -278,7 +295,21 @@ client.on(Events.MessageCreate, async (message) => {
   });
 
   const loadedSettings = await getSettingsStore().load().catch(() => null);
-  const channelFilter = loadedSettings?.settings?.chat || config.allowedChannelIds;
+  const chatSettings = loadedSettings?.settings?.chat || null;
+
+  // 4. Jika pengirim adalah bot lain, hanya izinkan jika ada di whitelist allowedBotUserIds
+  if (isFromBot) {
+    const botAllowed = isBotSenderAllowed({
+      authorId: message.author?.id,
+      isBot: true,
+      isWebhook: Boolean(message.webhookId),
+      selfBotId: client.user?.id,
+      allowedBotIds: chatSettings?.allowedBotUserIds ?? config.allowedBotUserIds,
+    });
+    if (!botAllowed) return;
+  }
+
+  const channelFilter = chatSettings || config.allowedChannelIds;
 
   if (!isChannelAllowed(message.channelId, channelFilter)) {
     if (isMentioned) {
@@ -290,13 +321,30 @@ client.on(Events.MessageCreate, async (message) => {
   }
 
   if (!isMentioned) {
-    const botRole = message.guild.roles.botRoleFor?.(client.user);
-    if (botRole && message.mentions.roles.has(botRole.id)) {
-      console.log(
-        `[Skip] Pesan di #${message.channel?.name || message.channelId} me-mention Role @${botRole.name}, bukan User/APP @${client.user.username}.`
-      );
+    if (!isFromBot) {
+      const botRole = message.guild.roles.botRoleFor?.(client.user);
+      if (botRole && message.mentions.roles.has(botRole.id)) {
+        console.log(
+          `[Skip] Pesan di #${message.channel?.name || message.channelId} me-mention Role @${botRole.name}, bukan User/APP @${client.user.username}.`
+        );
+      }
     }
     return;
+  }
+
+  if (isFromBot) {
+    const maxBotTurns = chatSettings?.botMaxConsecutiveReplies ?? 3;
+    const loopCheck = botLoopGuard.canReplyToBot(
+      message.channelId,
+      message.author?.id,
+      maxBotTurns
+    );
+    if (!loopCheck.allowed) {
+      console.log(
+        `[LoopGuard] Batas ${loopCheck.max} balasan beruntun ke bot ${message.author?.tag || message.author?.id} di #${message.channel?.name || message.channelId} tercapai; menunggu pesan member manusia.`
+      );
+      return;
+    }
   }
 
   // 4. Bersihkan teks prompt dari tag mention bot dan catat mention user/role/channel
@@ -346,6 +394,9 @@ client.on(Events.MessageCreate, async (message) => {
 
   // Jika user cuma tag @bot tanpa teks, tanpa reply, dan tanpa lampiran
   if (!prompt && !referencedMessage && rawAttachments.length === 0) {
+    if (isFromBot) {
+      return;
+    }
     await message.reply({
       content:
         'Jangan hanya memanggil namaku saja. Tulis apa yang kamu inginkan, atau kirimkan gambar atau file untukku.',
@@ -387,6 +438,7 @@ client.on(Events.MessageCreate, async (message) => {
       invokerMember,
       guild: message.guild,
       botAdminUserIds: config.botAdminUserIds,
+      isBot: isFromBot,
     });
 
     const {
@@ -404,6 +456,7 @@ client.on(Events.MessageCreate, async (message) => {
       authorName,
       invokerMember,
       isBotAdmin: authority.isAuthorizedAdmin,
+      isBotSender: isFromBot,
       authorityLevel: authority.roleLabel,
       authority,
       mentionedUsers,
@@ -467,6 +520,10 @@ client.on(Events.MessageCreate, async (message) => {
       if (isLastChunk) {
         lastSentMessage = sent;
       }
+    }
+
+    if (isFromBot && lastSentMessage) {
+      botLoopGuard.recordBotReply(message.channelId, message.author.id);
     }
 
     if (lastSentMessage && cooldownNotice?.reason === 'cooldown' && cooldownNotice.readyAt) {

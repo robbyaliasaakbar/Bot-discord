@@ -9,6 +9,7 @@ export const SETTINGS_LIMITS = {
   maxToolRounds: { min: 1, max: 20, fallback: 8 },
   aiTimeoutMs: { min: 5_000, max: 300_000, fallback: 60_000 },
   openaiModelOverrideMaxLength: 120,
+  botMaxConsecutiveReplies: { min: 1, max: 10, fallback: 3 },
   memoryMaxEntries: { min: 10, max: 1000, fallback: 100 },
   imageCooldownSeconds: { min: 0, max: 3600, fallback: 60 },
   confirmationTtlSeconds: { min: 10, max: 600, fallback: 60 },
@@ -38,13 +39,13 @@ function normalizeSnowflakeList(input) {
   return [...seen];
 }
 
-function validateSnowflakeList(input, fieldName) {
+function validateSnowflakeList(input, fieldName, targetLabel = 'channel') {
   if (!Array.isArray(input)) {
     return {
       ok: false,
       code: 'VALIDATION_ERROR',
       details: { field: fieldName },
-      error: `${fieldName} harus berupa daftar array ID channel Discord.`,
+      error: `${fieldName} harus berupa daftar array ID ${targetLabel} Discord.`,
     };
   }
   const seen = new Set();
@@ -55,7 +56,7 @@ function validateSnowflakeList(input, fieldName) {
         ok: false,
         code: 'VALIDATION_ERROR',
         details: { field: fieldName, value: item },
-        error: `ID channel "${id || item}" pada ${fieldName} tidak valid (harus 17 sampai 20 digit angka).`,
+        error: `ID ${targetLabel} "${id || item}" pada ${fieldName} tidak valid (harus 17 sampai 20 digit angka).`,
       };
     }
     seen.add(id);
@@ -81,6 +82,13 @@ export function extractEnvSettingsDefaults(envConfig = loadConfig()) {
     : [];
   const uniqueAllowed = [...new Set(rawAllowed)];
 
+  const rawAllowedBots = envConfig?.allowedBotUserIds
+    ? [...envConfig.allowedBotUserIds]
+        .map((id) => String(id || '').trim())
+        .filter((id) => SNOWFLAKE_REGEX.test(id))
+    : [];
+  const uniqueAllowedBots = [...new Set(rawAllowedBots)];
+
   const imageSeconds = Number.isFinite(envConfig?.imageCooldownMs)
     ? Math.round(envConfig.imageCooldownMs / 1000)
     : SETTINGS_LIMITS.imageCooldownSeconds.fallback;
@@ -89,6 +97,8 @@ export function extractEnvSettingsDefaults(envConfig = loadConfig()) {
     allowedChannelMode: uniqueAllowed.length > 0 ? 'whitelist' : 'all',
     allowedChannelIds: uniqueAllowed,
     ignoredChannelIds: [],
+    allowedBotUserIds: uniqueAllowedBots,
+    botMaxConsecutiveReplies: SETTINGS_LIMITS.botMaxConsecutiveReplies.fallback,
     maxHistoryMessages: clampInt(envConfig?.maxHistoryMessages, SETTINGS_LIMITS.maxHistoryMessages),
     maxToolRounds: SETTINGS_LIMITS.maxToolRounds.fallback,
     aiTimeoutMs: clampInt(envConfig?.aiTimeoutMs, SETTINGS_LIMITS.aiTimeoutMs),
@@ -111,6 +121,8 @@ export function createDefaultSettings(envConfig = loadConfig()) {
       allowedChannelMode: defaults.allowedChannelMode,
       allowedChannelIds: [...defaults.allowedChannelIds],
       ignoredChannelIds: [],
+      allowedBotUserIds: [...defaults.allowedBotUserIds],
+      botMaxConsecutiveReplies: defaults.botMaxConsecutiveReplies,
       maxHistoryMessages: defaults.maxHistoryMessages,
       maxToolRounds: defaults.maxToolRounds,
       aiTimeoutMs: defaults.aiTimeoutMs,
@@ -163,6 +175,17 @@ export function normalizeSettings(raw, envConfig = loadConfig()) {
         chat.ignoredChannelIds !== undefined
           ? normalizeSnowflakeList(chat.ignoredChannelIds)
           : base.chat.ignoredChannelIds,
+      allowedBotUserIds:
+        chat.allowedBotUserIds !== undefined
+          ? normalizeSnowflakeList(chat.allowedBotUserIds)
+          : base.chat.allowedBotUserIds,
+      botMaxConsecutiveReplies:
+        chat.botMaxConsecutiveReplies !== undefined
+          ? clampInt(chat.botMaxConsecutiveReplies, {
+              ...SETTINGS_LIMITS.botMaxConsecutiveReplies,
+              fallback: base.chat.botMaxConsecutiveReplies,
+            })
+          : base.chat.botMaxConsecutiveReplies,
       maxHistoryMessages:
         chat.maxHistoryMessages !== undefined
           ? clampInt(chat.maxHistoryMessages, {
@@ -291,6 +314,26 @@ export function validateSettingsUpdate(patch, currentSettings) {
       const check = validateSnowflakeList(patch.chat.ignoredChannelIds, 'chat.ignoredChannelIds');
       if (!check.ok) return check;
       next.chat.ignoredChannelIds = check.values;
+    }
+
+    if (patch.chat.allowedBotUserIds !== undefined) {
+      const check = validateSnowflakeList(
+        patch.chat.allowedBotUserIds,
+        'chat.allowedBotUserIds',
+        'bot'
+      );
+      if (!check.ok) return check;
+      next.chat.allowedBotUserIds = check.values;
+    }
+
+    if (patch.chat.botMaxConsecutiveReplies !== undefined) {
+      const check = validateIntInRange(
+        patch.chat.botMaxConsecutiveReplies,
+        'chat.botMaxConsecutiveReplies',
+        SETTINGS_LIMITS.botMaxConsecutiveReplies
+      );
+      if (!check.ok) return check;
+      next.chat.botMaxConsecutiveReplies = check.value;
     }
 
     if (patch.chat.maxHistoryMessages !== undefined) {

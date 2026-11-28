@@ -476,3 +476,256 @@ export function createMemberPicker({
     },
   };
 }
+
+/**
+ * Dual-mode Bot Whitelist Picker (pilih bot dari server saat online + input manual Snowflake User ID).
+ */
+export function createBotWhitelistPicker({
+  initialIds = [],
+  label = 'Whitelist Bot Discord',
+  help = '',
+  memberMap = null,
+  onChange = () => {},
+} = {}) {
+  let selectedIds = [...new Set((initialIds || []).map((x) => String(x).trim()).filter(isSnowflake))];
+  const localMemberMap = new Map(memberMap || []);
+
+  const root = el('div', { className: 'picker-box' });
+  const liveWrap = el('div', { className: 'mb-2' });
+  const resultsWrap = el('div', { className: 'chip-list' });
+  const chipsWrap = el('div', { className: 'chip-list' });
+  const errorLine = el('p', { className: 'field-error mt-2', hidden: true });
+
+  const manualInput = el('input', {
+    type: 'text',
+    className: 'mono',
+    placeholder: 'Tempel User ID bot 17–20 digit (pisah koma/spasi)…',
+  });
+
+  function setError(msg) {
+    if (!msg) {
+      errorLine.hidden = true;
+      errorLine.textContent = '';
+    } else {
+      errorLine.hidden = false;
+      errorLine.textContent = msg;
+    }
+  }
+
+  function addIds(rawList, metaById = null) {
+    const tokens = String(rawList || '')
+      .split(/[\s,;]+/)
+      .map((t) => t.trim())
+      .filter(Boolean);
+    if (tokens.length === 0) return;
+
+    for (const id of tokens) {
+      if (!isSnowflake(id)) {
+        setError(`User ID "${id}" tidak valid (wajib 17–20 digit angka).`);
+        return;
+      }
+    }
+
+    if (metaById) {
+      for (const [k, v] of metaById.entries()) {
+        localMemberMap.set(String(k), v);
+      }
+    }
+
+    setError('');
+    const set = new Set(selectedIds);
+    for (const id of tokens) set.add(id);
+    selectedIds = [...set];
+    manualInput.value = '';
+    renderChips();
+    onChange([...selectedIds]);
+  }
+
+  function removeId(id) {
+    selectedIds = selectedIds.filter((item) => item !== id);
+    renderChips();
+    onChange([...selectedIds]);
+  }
+
+  function renderChips() {
+    if (selectedIds.length === 0) {
+      mount(
+        chipsWrap,
+        el('span', { className: 'muted-text' }, 'Belum ada bot di-whitelist (semua bot lain diabaikan).')
+      );
+      return;
+    }
+    const nodes = selectedIds.map((id) => {
+      const info = localMemberMap.get(id);
+      const display = info
+        ? `${info.displayName || info.username} (@${info.username})`
+        : 'Bot Whitelist';
+      return el(
+        'span',
+        { className: 'chip-item' },
+        el('span', { className: 'badge' }, 'BOT'),
+        el('span', null, display),
+        el('span', { className: 'mono muted-text' }, id),
+        el(
+          'button',
+          {
+            type: 'button',
+            className: 'chip-remove',
+            'aria-label': `Hapus bot ${id}`,
+            onClick: () => removeId(id),
+          },
+          '×'
+        )
+      );
+    });
+    mount(chipsWrap, ...nodes);
+  }
+
+  const addBtn = el(
+    'button',
+    {
+      type: 'button',
+      className: 'btn btn-sm',
+      onClick: () => addIds(manualInput.value),
+    },
+    icon('plus', 14),
+    'Tambah ID'
+  );
+
+  manualInput.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter') {
+      ev.preventDefault();
+      addIds(manualInput.value);
+    }
+  });
+
+  async function initLiveBotDiscovery() {
+    try {
+      const { botOnline, guilds } = await fetchGuildsSafe();
+      if (!botOnline) {
+        mount(
+          liveWrap,
+          el(
+            'div',
+            { className: 'flex-row muted-text' },
+            el('span', { className: 'badge badge-crimson-outline' }, 'BOT OFFLINE'),
+            el('span', null, 'Mode input manual User ID Bot (17–20 digit) aktif.')
+          )
+        );
+        return;
+      }
+
+      if (guilds.length === 0) {
+        mount(liveWrap, el('p', { className: 'muted-text' }, 'Bot belum bergabung ke server mana pun.'));
+        return;
+      }
+
+      const guildSelect = el(
+        'select',
+        null,
+        ...guilds.map((g) => el('option', { value: g.id }, `${g.name} (${g.id})`))
+      );
+      const searchInput = el('input', {
+        type: 'search',
+        placeholder: 'Cari nama atau ID bot di server…',
+      });
+      const searchBtn = el(
+        'button',
+        { type: 'button', className: 'btn btn-sm' },
+        icon('search', 14),
+        'Cari Bot'
+      );
+
+      async function runBotSearch() {
+        const gid = guildSelect.value;
+        const q = searchInput.value.trim();
+        try {
+          const res = await apiGet(
+            `/api/discord/guilds/${encodeURIComponent(gid)}/members?q=${encodeURIComponent(q)}&onlyBots=true&limit=25`
+          );
+          const bots = res.members || [];
+          for (const b of bots) {
+            localMemberMap.set(String(b.userId), b);
+          }
+          renderChips();
+          if (bots.length === 0) {
+            mount(
+              resultsWrap,
+              el(
+                'span',
+                { className: 'muted-text' },
+                q
+                  ? 'Bot dengan kata kunci tersebut tidak ditemukan. Coba masukkan User ID bot langsung di bawah.'
+                  : 'Belum ada bot lain di cache server. Ketik nama bot di kolom cari atau tempel User ID bot di bawah.'
+              )
+            );
+            return;
+          }
+          mount(
+            resultsWrap,
+            ...bots.map((b) =>
+              el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'chip-item',
+                  onClick: () => addIds(b.userId, new Map([[b.userId, b]])),
+                },
+                icon('plus', 12),
+                el('span', { className: 'badge' }, 'BOT'),
+                el('span', null, `${b.displayName || b.username} (@${b.username})`),
+                el('span', { className: 'mono muted-text' }, b.userId)
+              )
+            )
+          );
+        } catch (err) {
+          if (err.status === 503) {
+            mount(resultsWrap, el('span', { className: 'muted-text' }, 'Bot sedang offline.'));
+          }
+        }
+      }
+
+      searchBtn.addEventListener('click', runBotSearch);
+      guildSelect.addEventListener('change', () => {
+        runBotSearch().catch(() => {});
+      });
+      searchInput.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          runBotSearch();
+        }
+      });
+
+      mount(
+        liveWrap,
+        el('div', { className: 'two-col-grid mb-2' }, guildSelect, el('div', { className: 'input-row' }, searchInput, searchBtn)),
+        resultsWrap
+      );
+      await runBotSearch();
+    } catch {
+      mount(
+        liveWrap,
+        el('p', { className: 'muted-text' }, 'Gagal memuat daftar bot live. Gunakan input User ID manual.')
+      );
+    }
+  }
+
+  root.appendChild(el('div', { className: 'field-label mb-2' }, label));
+  if (help) root.appendChild(el('p', { className: 'field-help mb-2' }, help));
+  root.appendChild(liveWrap);
+  root.appendChild(el('div', { className: 'input-row' }, manualInput, addBtn));
+  root.appendChild(errorLine);
+  root.appendChild(chipsWrap);
+
+  renderChips();
+  initLiveBotDiscovery();
+
+  return {
+    element: root,
+    getValues: () => [...selectedIds],
+    setValues: (ids) => {
+      selectedIds = [...new Set((ids || []).map((x) => String(x).trim()).filter(isSnowflake))];
+      renderChips();
+    },
+  };
+}

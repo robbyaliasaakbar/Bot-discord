@@ -628,13 +628,19 @@ test('Prompt, Memory, Permissions Guardrails, Settings, Env Masking, & Backups R
       method: 'PUT',
       headers: csrfHeaders,
       body: {
-        chat: { maxHistoryMessages: 20 },
+        chat: {
+          maxHistoryMessages: 20,
+          allowedBotUserIds: ['777000000000000001'],
+          botMaxConsecutiveReplies: 4,
+        },
         expectedHash: setGet.json.data.sha256,
       },
       jar,
     });
     assert.equal(goodSet.status, 200);
     assert.equal(goodSet.json.data.settings.chat.maxHistoryMessages, 20);
+    assert.deepEqual(goodSet.json.data.settings.chat.allowedBotUserIds, ['777000000000000001']);
+    assert.equal(goodSet.json.data.settings.chat.botMaxConsecutiveReplies, 4);
 
     const conflictSet = await apiRequest(addr.url, '/api/settings', {
       method: 'PUT',

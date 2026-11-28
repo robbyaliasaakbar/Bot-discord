@@ -12,11 +12,13 @@ import {
   renderMemoryMarkdown,
 } from '../src/utils/memory.js';
 import {
+  createBotLoopGuard,
   extractMentionedChannels,
   extractMentionedRoles,
   extractMentionedUsers,
   extractPrompt,
   formatSystemTime,
+  isBotSenderAllowed,
   isChannelAllowed,
   splitMessage,
 } from '../src/utils/discord.js';
@@ -2134,6 +2136,115 @@ test('formatSystemTime memformat waktu sistem sesuai timezone server dengan rapi
   assert.match(formattedWib, /23\.56\.17/);
   assert.match(formattedWib, /WIB/);
   assert.match(formattedWib, /\(Asia\/Jakarta\)/);
+});
+
+test('whitelist bot by user_id, rem anti-loop, dan kunci kasta member untuk pengirim bot', () => {
+  const selfBotId = '990000000000000001';
+  const partnerBotId = '880000000000000001';
+  const randomBotId = '880000000000000002';
+  const humanId = '770000000000000001';
+
+  // Fail-closed saat whitelist kosong
+  assert.equal(
+    isBotSenderAllowed({
+      authorId: partnerBotId,
+      isBot: true,
+      selfBotId,
+      allowedBotIds: [],
+    }),
+    false
+  );
+
+  // Diri sendiri dan webhook selalu ditolak meski masuk daftar
+  assert.equal(
+    isBotSenderAllowed({
+      authorId: selfBotId,
+      isBot: true,
+      selfBotId,
+      allowedBotIds: [selfBotId, partnerBotId],
+    }),
+    false
+  );
+  assert.equal(
+    isBotSenderAllowed({
+      authorId: partnerBotId,
+      isBot: true,
+      isWebhook: true,
+      selfBotId,
+      allowedBotIds: [partnerBotId],
+    }),
+    false
+  );
+
+  // Bot ter-whitelist diterima, bot random ditolak, manusia selalu diterima
+  assert.equal(
+    isBotSenderAllowed({
+      authorId: partnerBotId,
+      isBot: true,
+      selfBotId,
+      allowedBotIds: [partnerBotId],
+    }),
+    true
+  );
+  assert.equal(
+    isBotSenderAllowed({
+      authorId: randomBotId,
+      isBot: true,
+      selfBotId,
+      allowedBotIds: [partnerBotId],
+    }),
+    false
+  );
+  assert.equal(
+    isBotSenderAllowed({
+      authorId: humanId,
+      isBot: false,
+      selfBotId,
+      allowedBotIds: [],
+    }),
+    true
+  );
+
+  // Rem anti-loop antar-bot berhenti di batas maxConsecutive dan reset saat manusia mengirim pesan
+  const guard = createBotLoopGuard({ windowMs: 60_000 });
+  const ch = '660000000000000001';
+  assert.equal(guard.canReplyToBot(ch, partnerBotId, 2, 1000).allowed, true);
+  guard.recordBotReply(ch, partnerBotId, 1000);
+  assert.equal(guard.canReplyToBot(ch, partnerBotId, 2, 2000).allowed, true);
+  guard.recordBotReply(ch, partnerBotId, 2000);
+  const blocked = guard.canReplyToBot(ch, partnerBotId, 2, 3000);
+  assert.equal(blocked.allowed, false);
+  assert.equal(blocked.count, 2);
+
+  // Pesan dari member manusia mereset streak
+  guard.recordHumanMessage(ch);
+  assert.equal(guard.canReplyToBot(ch, partnerBotId, 2, 4000).allowed, true);
+
+  // TTL window lewat juga otomatis membuka lagi
+  guard.recordBotReply(ch, partnerBotId, 5000);
+  guard.recordBotReply(ch, partnerBotId, 6000);
+  assert.equal(guard.canReplyToBot(ch, partnerBotId, 2, 7000).allowed, false);
+  assert.equal(guard.canReplyToBot(ch, partnerBotId, 2, 70_000).allowed, true);
+
+  // Pengirim bot dipaksa selalu kasta member walau punya Administrator Discord atau tercatat di BOT_ADMIN_USER_IDS
+  const botAdminMemberObj = {
+    id: partnerBotId,
+    user: { id: partnerBotId, bot: true },
+    permissions: new PermissionsBitField([PermissionFlagsBits.Administrator]),
+  };
+  const forcedMemberAuth = getCallerAuthority({
+    invokerId: partnerBotId,
+    invokerMember: botAdminMemberObj,
+    guild: { ownerId: partnerBotId },
+    botAdminUserIds: new Set([partnerBotId]),
+    isBot: true,
+  });
+  assert.deepEqual(forcedMemberAuth, {
+    isAuthorizedAdmin: false,
+    isSuperAdmin: false,
+    isDiscordAdmin: false,
+    roleLabel: 'member',
+  });
 });
 
 
