@@ -2015,3 +2015,72 @@ test('Discord Live Chat (messages GET/POST/PATCH/PUT/DELETE) & RAM Runtime Histo
     await fs.rm(tempDir, { recursive: true, force: true });
   }
 });
+
+test('panel/server.js tetap menyala saat dijalankan lewat PM2 fork container (pm_exec_path)', async () => {
+  const { spawn } = await import('node:child_process');
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'aisyah-pm2-entry-'));
+  const runnerPath = path.join(tempDir, 'fake-pm2-container.mjs');
+  const serverUrl = pathToFileURL(path.resolve('panel/server.js')).href;
+
+  await fs.writeFile(
+    path.join(tempDir, '.env'),
+    ['PANEL_HOST=127.0.0.1', 'PANEL_PORT=0'].join('\n') + '\n',
+    'utf8'
+  );
+  await fs.writeFile(
+    runnerPath,
+    `await import(${JSON.stringify(serverUrl)});\n`,
+    'utf8'
+  );
+
+  let child = null;
+  try {
+    const startedUrl = await new Promise((resolve, reject) => {
+      child = spawn(process.execPath, [runnerPath], {
+        cwd: tempDir,
+        env: {
+          ...process.env,
+          pm_id: '11',
+          pm_exec_path: path.resolve('panel/server.js'),
+          PANEL_HOST: '127.0.0.1',
+          PANEL_PORT: '0',
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+
+      let stdout = '';
+      let stderr = '';
+      const timer = setTimeout(() => {
+        reject(new Error(`Timeout menunggu panel PM2 entrypoint. stdout=${stdout} stderr=${stderr}`));
+      }, 8000);
+
+      child.stdout.on('data', (chunk) => {
+        stdout += chunk.toString('utf8');
+        const match = stdout.match(/aktif di (http:\/\/127\.0\.0\.1:\d+)/);
+        if (match) {
+          clearTimeout(timer);
+          resolve(match[1]);
+        }
+      });
+      child.stderr.on('data', (chunk) => {
+        stderr += chunk.toString('utf8');
+      });
+      child.once('exit', (code) => {
+        clearTimeout(timer);
+        reject(new Error(`Child PM2 container keluar lebih awal (${code}). stdout=${stdout} stderr=${stderr}`));
+      });
+    });
+
+    const sessionRes = await fetch(`${startedUrl}/api/auth/session`);
+    assert.equal(sessionRes.status, 200);
+    const json = await sessionRes.json();
+    assert.equal(json.ok, true);
+    assert.equal(json.data.authenticated, false);
+  } finally {
+    if (child && child.exitCode === null) {
+      child.kill('SIGTERM');
+      await new Promise((resolve) => child.once('exit', resolve));
+    }
+    await fs.rm(tempDir, { recursive: true, force: true });
+  }
+});

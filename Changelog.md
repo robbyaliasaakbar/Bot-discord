@@ -6,6 +6,13 @@ Seluruh catatan perubahan penting pada proyek **Aisyah Discord AI Chatbot** dido
 
 ## [2026-11-28]
 
+### v1.11.1 — Perbaikan Entrypoint PM2 & Batas Memori Web Control Panel
+**Tanggal:** 28 November 2026
+- **Fixed (`panel/server.js`, `ecosystem.config.cjs`, `test/panelApi.test.js`):**
+  - Memperbaiki deteksi `isMainModule` di `panel/server.js` agar ikut mengenali `process.env.pm_exec_path` saat dijalankan melalui PM2 fork container (`ProcessContainerFork.js`), serta memuat ulang `.env` saat restart PM2 (`pm_id`).
+  - Menaikkan `max_memory_restart` untuk `aisyah-panel` di `ecosystem.config.cjs` dari `90M` menjadi `180M` agar aman terhadap footprint RSS dasar Node.js v22.
+  - Menambahkan unit test regresi PM2 `pm_exec_path` di `test/panelApi.test.js` (total **46 test**).
+
 ### v1.11.0 — Web Control Panel Lokal, Live Chat & Edit Balasan Discord, Dynamic Permissions & IPC
 **Tanggal:** 28 November 2026
 - **Added (`src/utils/fileLock.js`, `src/utils/jsonStore.js`, `src/tools/permissionRegistry.js`, `src/utils/settings.js`, `src/ipc/botIpcServer.js`, `src/bootstrapEnv.js`):**
