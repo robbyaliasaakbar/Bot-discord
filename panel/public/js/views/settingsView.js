@@ -8,7 +8,12 @@ import {
   setRestartFlags,
 } from '../state.js';
 import { openBackupDrawer } from '../components/backupDrawer.js';
-import { createChannelPicker, resolveChannelsMap } from '../components/discordPicker.js';
+import {
+  createBotWhitelistPicker,
+  createChannelPicker,
+  resolveChannelsMap,
+  resolveMembersMap,
+} from '../components/discordPicker.js';
 import { icon } from '../components/icons.js';
 import { conflictDialog, confirmDialog } from '../components/modal.js';
 import { toastError, toastInfo, toastSuccess } from '../components/toast.js';
@@ -40,6 +45,7 @@ export function mountSettingsView(container, { onLogout }) {
   let draftSettings = null;
   let envDefaults = {};
   let channelsMap = new Map();
+  let botMembersMap = new Map();
 
   // Env state
   let envHash = null;
@@ -279,6 +285,24 @@ export function mountSettingsView(container, { onLogout }) {
       channelMap: channelsMap,
       onChange: (ids) => {
         draftSettings.chat.ignoredChannelIds = ids;
+        refreshDirtyUi();
+      },
+    });
+
+    if (!Array.isArray(draftSettings.chat.allowedBotUserIds)) {
+      draftSettings.chat.allowedBotUserIds = [];
+    }
+    if (draftSettings.chat.botMaxConsecutiveReplies === undefined) {
+      draftSettings.chat.botMaxConsecutiveReplies = 3;
+    }
+
+    const botWhitelistPicker = createBotWhitelistPicker({
+      initialIds: draftSettings.chat.allowedBotUserIds,
+      label: 'Whitelist Bot Discord (allowedBotUserIds)',
+      help: 'Daftar User ID bot Discord yang diizinkan mendapat balasan saat men-tag Aisyah. Kosong = semua bot lain diabaikan. Webhook, diri sendiri, dan akses admin tetap diblokir.',
+      memberMap: botMembersMap,
+      onChange: (ids) => {
+        draftSettings.chat.allowedBotUserIds = ids;
         refreshDirtyUi();
       },
     });
@@ -550,6 +574,26 @@ export function mountSettingsView(container, { onLogout }) {
               max: 50,
               onVal: (v) => {
                 draftSettings.music.maxPlaylistImport = v;
+              },
+            })
+          ),
+          el(
+            'section',
+            { className: 'paper-card form-stack' },
+            el(
+              'div',
+              { className: 'paper-card-head' },
+              el('h2', { className: 'section-title' }, 'Interaksi Bot Lain (Whitelist)')
+            ),
+            botWhitelistPicker.element,
+            numField({
+              label: 'Maks Balasan Beruntun Antar-Bot (botMaxConsecutiveReplies)',
+              value: draftSettings.chat.botMaxConsecutiveReplies,
+              min: 1,
+              max: 10,
+              help: 'Rem anti-loop: jumlah balasan beruntun maksimal ke bot whitelist di satu channel sebelum menunggu pesan member manusia.',
+              onVal: (v) => {
+                draftSettings.chat.botMaxConsecutiveReplies = v;
               },
             })
           )
@@ -1156,10 +1200,14 @@ export function mountSettingsView(container, { onLogout }) {
   async function loadAll() {
     try {
       await Promise.all([loadSettingsData(), loadEnvData(), loadSecurityAudit()]);
-      resolveChannelsMap().then((cMap) => {
+      const botIds = draftSettings?.chat?.allowedBotUserIds || [];
+      Promise.all([resolveChannelsMap(), resolveMembersMap(botIds)]).then(([cMap, mMap]) => {
         if (destroyed) return;
         channelsMap = cMap;
-        if (activeSubTab === 'bot') renderBotSettingsTab();
+        botMembersMap = mMap;
+        if (activeSubTab === 'bot' && !updateSettingsDirty()) {
+          renderBotSettingsTab();
+        }
       });
     } catch (err) {
       if (!destroyed && err.status !== 401) {

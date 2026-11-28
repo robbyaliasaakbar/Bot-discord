@@ -578,6 +578,13 @@ export function createBotIpcServer({
 
         const limit = Math.min(Math.max(Number.parseInt(params?.limit, 10) || 25, 1), 100);
         const query = String(params?.q || '').trim();
+        const onlyBots = Boolean(params?.onlyBots);
+        const selfBotId = client.user?.id ? String(client.user.id) : null;
+        const matchesMemberFilter = (m) => {
+          if (!m) return false;
+          if (!onlyBots) return true;
+          return Boolean(m.user?.bot) && (!selfBotId || String(m.id) !== selfBotId);
+        };
         const rawIds = Array.isArray(params?.ids)
           ? params.ids
           : typeof params?.ids === 'string'
@@ -601,23 +608,28 @@ export function createBotIpcServer({
         for (const id of requestedIds) {
           if (matchedMap.size >= limit) break;
           const m = await fetchSingleMember(id);
-          if (m) matchedMap.set(String(m.id), m);
+          if (matchesMemberFilter(m)) matchedMap.set(String(m.id), m);
         }
 
         if (query) {
           if (SNOWFLAKE_REGEX.test(query)) {
             const exact = await fetchSingleMember(query);
-            if (exact) {
+            if (matchesMemberFilter(exact)) {
               matchedMap.set(String(exact.id), exact);
             }
           }
 
           if (matchedMap.size < limit && typeof guild.members?.search === 'function') {
             try {
-              const found = await guild.members.search({ query, limit });
+              const found = await guild.members.search({
+                query,
+                limit: onlyBots ? Math.max(limit, 50) : limit,
+              });
               for (const m of found?.values?.() || []) {
                 if (matchedMap.size >= limit) break;
-                matchedMap.set(String(m.id), m);
+                if (matchesMemberFilter(m)) {
+                  matchedMap.set(String(m.id), m);
+                }
               }
             } catch {
               // Abaikan kegagalan search API dan lanjut fallback ke cache lokal
@@ -628,6 +640,7 @@ export function createBotIpcServer({
             const needle = query.toLowerCase();
             for (const m of guild.members.cache.values()) {
               if (matchedMap.size >= limit) break;
+              if (!matchesMemberFilter(m)) continue;
               const candidates = [m.id, m.user?.username, m.user?.globalName, m.displayName]
                 .filter(Boolean)
                 .map((v) => String(v).toLowerCase());
@@ -640,14 +653,23 @@ export function createBotIpcServer({
           if (guild.members?.cache && guild.members.cache.size > 0) {
             for (const m of guild.members.cache.values()) {
               if (matchedMap.size >= limit) break;
-              matchedMap.set(String(m.id), m);
+              if (matchesMemberFilter(m)) {
+                matchedMap.set(String(m.id), m);
+              }
             }
-          } else if (typeof guild.members?.list === 'function') {
+          }
+          if (
+            matchedMap.size === 0 &&
+            typeof guild.members?.list === 'function' &&
+            (onlyBots || !guild.members?.cache || guild.members.cache.size === 0)
+          ) {
             try {
-              const listed = await guild.members.list({ limit });
+              const listed = await guild.members.list({ limit: onlyBots ? 100 : limit });
               for (const m of listed?.values?.() || []) {
                 if (matchedMap.size >= limit) break;
-                matchedMap.set(String(m.id), m);
+                if (matchesMemberFilter(m)) {
+                  matchedMap.set(String(m.id), m);
+                }
               }
             } catch {
               // Abaikan bila intent members belum tersedia

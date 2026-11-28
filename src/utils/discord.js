@@ -140,6 +140,108 @@ export function isChannelAllowed(channelId, allowedChannelIds) {
 }
 
 /**
+ * Mengecek apakah pengirim pesan (termasuk akun bot Discord) diizinkan mendapat respons.
+ * Kebijakan fail-closed: jika pengirim adalah bot, hanya bot dalam whitelist user_id yang diizinkan,
+ * sementara webhook dan diri sendiri selalu ditolak.
+ */
+export function isBotSenderAllowed({
+  authorId,
+  isBot = false,
+  isWebhook = false,
+  selfBotId = null,
+  allowedBotIds = [],
+} = {}) {
+  if (!isBot) return true;
+  if (isWebhook) return false;
+
+  const cleanAuthorId = String(authorId || '').trim();
+  if (!cleanAuthorId) return false;
+  if (selfBotId && cleanAuthorId === String(selfBotId).trim()) {
+    return false;
+  }
+
+  let rawList = [];
+  if (allowedBotIds instanceof Set) {
+    rawList = [...allowedBotIds];
+  } else if (Array.isArray(allowedBotIds)) {
+    rawList = allowedBotIds;
+  } else if (allowedBotIds && Array.isArray(allowedBotIds.allowedBotUserIds)) {
+    rawList = allowedBotIds.allowedBotUserIds;
+  }
+
+  const allowedSet = new Set(
+    rawList.map((id) => String(id || '').trim()).filter((id) => /^\d{17,20}$/.test(id))
+  );
+  return allowedSet.has(cleanAuthorId);
+}
+
+/**
+ * Rem anti-loop percakapan antar-bot per channel.
+ * Menghitung jumlah balasan beruntun ke bot whitelist sebelum ada pesan member manusia yang menyela.
+ */
+export function createBotLoopGuard({ windowMs = 5 * 60 * 1000 } = {}) {
+  const streaksByChannel = new Map();
+
+  function recordHumanMessage(channelId) {
+    if (!channelId) return;
+    streaksByChannel.delete(String(channelId));
+  }
+
+  function canReplyToBot(channelId, botUserId, maxConsecutive = 3, now = Date.now()) {
+    const key = String(channelId || '');
+    const limit = Math.max(1, Math.min(10, Number.parseInt(maxConsecutive, 10) || 3));
+    if (!key) return { allowed: true, count: 0, max: limit };
+
+    const entry = streaksByChannel.get(key);
+    if (!entry) {
+      return { allowed: true, count: 0, max: limit };
+    }
+    if (now - entry.lastReplyAt > windowMs) {
+      streaksByChannel.delete(key);
+      return { allowed: true, count: 0, max: limit };
+    }
+
+    if (entry.consecutiveCount >= limit) {
+      return {
+        allowed: false,
+        count: entry.consecutiveCount,
+        max: limit,
+        lastBotId: entry.lastBotId,
+      };
+    }
+
+    return { allowed: true, count: entry.consecutiveCount, max: limit };
+  }
+
+  function recordBotReply(channelId, botUserId, now = Date.now()) {
+    const key = String(channelId || '');
+    if (!key) return;
+    const prev = streaksByChannel.get(key);
+    const activePrev = prev && now - prev.lastReplyAt <= windowMs ? prev.consecutiveCount : 0;
+    streaksByChannel.set(key, {
+      consecutiveCount: activePrev + 1,
+      lastBotId: String(botUserId || ''),
+      lastReplyAt: now,
+    });
+  }
+
+  function clear(channelId) {
+    if (channelId) {
+      streaksByChannel.delete(String(channelId));
+    } else {
+      streaksByChannel.clear();
+    }
+  }
+
+  return {
+    recordHumanMessage,
+    canReplyToBot,
+    recordBotReply,
+    clear,
+  };
+}
+
+/**
  * Memecah pesan panjang agar tidak melewati batas 2.000 karakter Discord.
  * Menjaga pemisahan di batas paragraf/baris/spasi dan menutup code block jika terpotong.
  */

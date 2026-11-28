@@ -6,6 +6,17 @@ Seluruh catatan perubahan penting pada proyek **Aisyah Discord AI Chatbot** dido
 
 ## [2026-11-28]
 
+### v1.12.0 — Whitelist Respons Bot Lain (`allowedBotUserIds`) & Rem Anti-Loop
+**Tanggal:** 28 November 2026
+- **Added (`src/utils/discord.js`, `src/utils/settings.js`, `src/index.js`, `src/ai.js`, `src/tools/discordTools.js`, `src/config.js`, `.env.example`):**
+  - Menambahkan fitur whitelist bot Discord berdasarkan `user_id` (`chat.allowedBotUserIds` di `data/settings.json` + bootstrap opsional `ALLOWED_BOT_USER_IDS` di `.env`) dengan kebijakan *fail-closed* (kosong = seluruh bot diabaikan; webhook dan diri sendiri selalu ditolak).
+  - Menambahkan rem anti-loop antar-bot (`createBotLoopGuard()` + `chat.botMaxConsecutiveReplies`, default `3`, rentang `1–10`) yang menghentikan balasan beruntun jika tidak ada pesan member manusia yang menyela, serta mengabaikan tag kosong dari bot lain.
+  - Memaksa otoritas pengirim bot selalu terkunci pada kasta `member` di `getCallerAuthority(..., { isBot })` agar bot lain tidak pernah bisa memicu tool admin/moderasi meski memiliki izin Administrator Discord.
+- **Added (`src/ipc/botIpcServer.js`, `panel/routes/systemRoutes.js`, `panel/config.js`, `panel/services/envService.js`, `panel/public/js/components/discordPicker.js`, `panel/public/js/views/settingsView.js`):**
+  - Menambahkan filter `onlyBots` pada IPC `guildMembers` dan picker **Whitelist Bot Discord** + pengaturan `botMaxConsecutiveReplies` di tab **Setelan -> Pengaturan Bot** pada Web Control Panel.
+- **Tests (`test/discord.test.js`, `test/permissionsAndSettings.test.js`, `test/panelApi.test.js`):**
+  - Menambahkan unit & integration test untuk whitelist bot, rem anti-loop, paksa kasta `member`, validasi settings/API, dan filter IPC `onlyBots` (total **47 test**).
+
 ### v1.11.1 — Perbaikan Entrypoint PM2 & Batas Memori Web Control Panel
 **Tanggal:** 28 November 2026
 - **Fixed (`panel/server.js`, `ecosystem.config.cjs`, `test/panelApi.test.js`):**

@@ -205,6 +205,7 @@ export function createPanelRuntimeConfig(overrides = {}, env = process.env) {
     maxHistoryMessages: overrides.maxHistoryMessages ?? base.maxHistoryMessages,
     aiTimeoutMs: overrides.aiTimeoutMs ?? base.aiTimeoutMs,
     allowedChannelIds: normalizeIdSet(overrides.allowedChannelIds, base.allowedChannelIds),
+    allowedBotUserIds: normalizeIdSet(overrides.allowedBotUserIds, base.allowedBotUserIds),
     botAdminUserIds: normalizeIdSet(overrides.botAdminUserIds, base.botAdminUserIds),
 
     panelHost,
@@ -273,6 +274,14 @@ export function syncRuntimeConfigFromEnv(runtimeConfig, envValues) {
     runtimeConfig.allowedChannelIds = replaceIdSetInPlace(
       runtimeConfig.allowedChannelIds,
       parseIdSet(allowedChannels.value)
+    );
+  }
+
+  const allowedBots = readEnvEntry(envValues, 'ALLOWED_BOT_USER_IDS');
+  if (allowedBots.has) {
+    runtimeConfig.allowedBotUserIds = replaceIdSetInPlace(
+      runtimeConfig.allowedBotUserIds,
+      parseIdSet(allowedBots.value)
     );
   }
 

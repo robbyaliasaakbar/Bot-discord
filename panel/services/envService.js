@@ -80,6 +80,14 @@ export const ENV_WHITELIST = [
     requiresPanelRestart: false,
   },
   {
+    key: 'ALLOWED_BOT_USER_IDS',
+    group: 'access',
+    isSecret: false,
+    required: false,
+    requiresBotRestart: true,
+    requiresPanelRestart: false,
+  },
+  {
     key: 'SYSTEM_PROMPT_FILE',
     group: 'prompt',
     isSecret: false,

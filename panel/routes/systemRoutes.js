@@ -258,9 +258,18 @@ export function createSystemRoutes({
 
     const q = url.searchParams.get('q') || '';
     const ids = url.searchParams.get('ids') || '';
+    const onlyBots = ['1', 'true', 'yes'].includes(
+      String(url.searchParams.get('onlyBots') || '').trim().toLowerCase()
+    );
     const limit = Number.parseInt(url.searchParams.get('limit') || '25', 10) || 25;
 
-    const result = await botIpcClient.call('guildMembers', { guildId, q, ids, limit });
+    const result = await botIpcClient.call('guildMembers', {
+      guildId,
+      q,
+      ids,
+      onlyBots,
+      limit,
+    });
     if (!result.ok) {
       return sendJsonError(res, result.status, result.code, result.message, result.details);
     }

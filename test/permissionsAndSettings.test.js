@@ -495,6 +495,7 @@ test('settings.js bootstrap dari .env, validasi range, dan isChannelAllowed mode
   try {
     const envWithChannels = loadConfig({
       ALLOWED_CHANNEL_IDS: '600000000000000001,600000000000000002',
+      ALLOWED_BOT_USER_IDS: '770000000000000001,770000000000000002',
       MAX_HISTORY_MESSAGES: '15',
       IMAGE_COOLDOWN_SECONDS: '90',
     });
@@ -508,6 +509,11 @@ test('settings.js bootstrap dari .env, validasi range, dan isChannelAllowed mode
       '600000000000000001',
       '600000000000000002',
     ]);
+    assert.deepEqual(boot1.settings.chat.allowedBotUserIds, [
+      '770000000000000001',
+      '770000000000000002',
+    ]);
+    assert.equal(boot1.settings.chat.botMaxConsecutiveReplies, 3);
     assert.equal(boot1.settings.chat.maxHistoryMessages, 15);
     assert.equal(boot1.settings.media.imageCooldownSeconds, 90);
 
@@ -519,6 +525,8 @@ test('settings.js bootstrap dari .env, validasi range, dan isChannelAllowed mode
     const boot2 = await store2.load();
     assert.equal(boot2.settings.chat.allowedChannelMode, 'all');
     assert.deepEqual(boot2.settings.chat.allowedChannelIds, []);
+    assert.deepEqual(boot2.settings.chat.allowedBotUserIds, []);
+    assert.equal(boot2.settings.chat.botMaxConsecutiveReplies, 3);
 
     // Validasi range angka ditolak bila melampaui batas
     for (const invalidPatch of [
@@ -526,6 +534,9 @@ test('settings.js bootstrap dari .env, validasi range, dan isChannelAllowed mode
       { chat: { maxHistoryMessages: -1 } },
       { chat: { maxToolRounds: 0 } },
       { chat: { aiTimeoutMs: 1000 } },
+      { chat: { allowedBotUserIds: ['bukan-bot-id'] } },
+      { chat: { botMaxConsecutiveReplies: 0 } },
+      { chat: { botMaxConsecutiveReplies: 11 } },
       { memory: { maxEntries: 5 } },
       { media: { imageCooldownSeconds: 4000 } },
       { confirmations: { ttlSeconds: 5 } },
@@ -718,9 +729,18 @@ test('botIpcServer UDS end-to-end menangani overview, guilds, guildResources, gu
     roles: { highest: { name: 'Member', position: 1 } },
     voice: { channelId: null, channel: null, fetch: async () => member2.voice },
   };
+  const partnerBot = {
+    id: '800000000000000003',
+    displayName: 'Ibbor Bot',
+    user: { username: 'ibborbot', globalName: 'Ibbor Bot', bot: true },
+    roles: { highest: { name: 'Bot', position: 2 } },
+    voice: { channelId: null, channel: null, fetch: async () => partnerBot.voice },
+  };
 
   const botMember = {
     id: '900000000000000099',
+    displayName: 'Aisyah',
+    user: { username: 'aisyah', globalName: 'Aisyah', bot: true },
     permissions: new PermissionsBitField([PermissionFlagsBits.Administrator]),
     roles: { highest: { name: 'Aisyah', position: 10 } },
     voice: { channelId: null, channel: null, fetch: async () => botMember.voice },
@@ -757,16 +777,19 @@ test('botIpcServer UDS end-to-end menangani overview, guilds, guildResources, gu
       cache: new Collection([
         [member1.id, member1],
         [member2.id, member2],
+        [partnerBot.id, partnerBot],
+        [botMember.id, botMember],
       ]),
       fetch: async (id) => {
         if (id === member1.id) return member1;
         if (id === member2.id) return member2;
+        if (id === partnerBot.id) return partnerBot;
         if (id === botMember.id) return botMember;
         throw new Error('not found');
       },
       search: async ({ query }) => {
         const q = query.toLowerCase();
-        const matches = [member1, member2].filter((m) =>
+        const matches = [member1, member2, partnerBot, botMember].filter((m) =>
           m.displayName.toLowerCase().includes(q) || m.user.username.toLowerCase().includes(q)
         );
         return new Collection(matches.map((m) => [m.id, m]));
@@ -904,6 +927,16 @@ test('botIpcServer UDS end-to-end menangani overview, guilds, guildResources, gu
     });
     assert.equal(memberById.ok, true);
     assert.equal(memberById.data.members[0].userId, member1.id);
+
+    const botsOnlyRes = await sendIpcRequest(socketPath, {
+      id: '4b',
+      action: 'guildMembers',
+      params: { guildId: fakeGuild.id, onlyBots: true },
+    });
+    assert.equal(botsOnlyRes.ok, true);
+    assert.equal(botsOnlyRes.data.members.length, 1);
+    assert.equal(botsOnlyRes.data.members[0].userId, partnerBot.id);
+    assert.equal(botsOnlyRes.data.members[0].bot, true);
 
     const membersByIds = await sendIpcRequest(socketPath, {
       id: '5',

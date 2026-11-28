@@ -333,6 +333,7 @@ function formatUserPrompt({
   authorId,
   authorName,
   isBotAdmin,
+  isBotSender = false,
   authorityLevel = isBotAdmin ? 'super_admin' : 'member',
   currentTimeText = formatSystemTime(),
   mentionedUsers,
@@ -350,10 +351,11 @@ function formatUserPrompt({
   const senderCallingLabel = senderProfile?.calling_user
     ? `${senderProfile.calling_user} (discord_name: ${authorName})`
     : authorName;
+  const senderTypeTag = isBotSender ? ' [Akun Bot Whitelist]' : '';
 
   const lines = [
     `[Waktu server saat ini: ${currentTimeText}]`,
-    `[Pengirim: ${senderCallingLabel} | user_id: ${authorId} | authority_level: ${authorityLevel} | is_bot_admin: ${isBotAdmin}]`,
+    `[Pengirim: ${senderCallingLabel}${senderTypeTag} | user_id: ${authorId} | authority_level: ${authorityLevel} | is_bot_admin: ${isBotAdmin}]`,
   ];
 
   if (senderProfile) {
@@ -422,6 +424,7 @@ function formatHistorySummary({
   authorId,
   authorName,
   isBotAdmin,
+  isBotSender = false,
   authorityLevel = isBotAdmin ? 'super_admin' : 'member',
   currentTimeText = formatSystemTime(),
   profilesByUserId = new Map(),
@@ -432,8 +435,9 @@ function formatHistorySummary({
 }) {
   const senderProfile = profilesByUserId.get(String(authorId || '')) || null;
   const senderLabel = senderProfile?.calling_user || authorName;
+  const senderTypeTag = isBotSender ? ' [Bot]' : '';
   const lines = [
-    `[Waktu: ${currentTimeText} | Pengirim: ${senderLabel} | user_id: ${authorId} | authority_level: ${authorityLevel} | is_bot_admin: ${isBotAdmin}]`,
+    `[Waktu: ${currentTimeText} | Pengirim: ${senderLabel}${senderTypeTag} | user_id: ${authorId} | authority_level: ${authorityLevel} | is_bot_admin: ${isBotAdmin}]`,
   ];
   if (referencedMessage) {
     const refProfile = profilesByUserId.get(String(referencedMessage.authorId || '')) || null;
@@ -520,6 +524,7 @@ export async function generateReply({
   authorName,
   invokerMember,
   isBotAdmin,
+  isBotSender = false,
   authorityLevel = isBotAdmin ? 'super_admin' : 'member',
   authority = null,
   mentionedUsers,
@@ -563,6 +568,7 @@ export async function generateReply({
     authorId,
     authorName,
     isBotAdmin,
+    isBotSender,
     authorityLevel,
     currentTimeText,
     mentionedUsers,
@@ -770,6 +776,7 @@ export async function generateReply({
     authorId,
     authorName,
     isBotAdmin,
+    isBotSender,
     authorityLevel,
     currentTimeText,
     profilesByUserId: memoryContext.profilesByUserId,
