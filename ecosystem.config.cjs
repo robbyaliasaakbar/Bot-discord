@@ -22,7 +22,7 @@ module.exports = {
       instances: 1,
       autorestart: true,
       watch: false,
-      max_memory_restart: '90M',
+      max_memory_restart: '180M',
       restart_delay: 5000,
       env: {
         NODE_ENV: 'production',

@@ -1,7 +1,9 @@
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import dotenv from 'dotenv';
 import { createPermissionsStore } from '../src/tools/permissionRegistry.js';
 import { createMemoryStore } from '../src/utils/memory.js';
 import { createSettingsStore } from '../src/utils/settings.js';
@@ -626,11 +628,26 @@ export function createPanelServer(options = {}) {
   };
 }
 
+const currentModuleRealPath = fsSync.realpathSync(fileURLToPath(import.meta.url));
+function isCurrentScriptPath(candidate) {
+  if (!candidate) return false;
+  try {
+    return fsSync.realpathSync(path.resolve(candidate)) === currentModuleRealPath;
+  } catch {
+    return path.resolve(candidate) === currentModuleRealPath;
+  }
+}
+
 const isMainModule =
-  Boolean(process.argv[1]) &&
-  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+  isCurrentScriptPath(process.argv[1]) || isCurrentScriptPath(process.env.pm_exec_path);
 
 if (isMainModule) {
+  if (process.env.pm_id !== undefined) {
+    const envPath = path.resolve(process.cwd(), '.env');
+    if (fsSync.existsSync(envPath)) {
+      dotenv.config({ path: envPath, override: true });
+    }
+  }
   const panel = createPanelServer();
 
   const shutdown = async (signal) => {
