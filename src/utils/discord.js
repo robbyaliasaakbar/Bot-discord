@@ -242,6 +242,56 @@ export function createBotLoopGuard({ windowMs = 5 * 60 * 1000 } = {}) {
 }
 
 /**
+ * Mendeteksi apakah pesan merupakan reply langsung ke pesan milik bot ini,
+ * termasuk saat pengirim (misal bot lain) menonaktifkan ping repliedUser.
+ */
+export function isDirectReplyToBot(message, botId, prefetchedReference = null) {
+  const cleanBotId = String(botId || '').trim();
+  if (!cleanBotId || !message) return false;
+
+  const repliedUserId = message.mentions?.repliedUser?.id;
+  if (repliedUserId && String(repliedUserId) === cleanBotId) {
+    return true;
+  }
+
+  const refAuthorId = prefetchedReference?.author?.id;
+  if (refAuthorId && String(refAuthorId) === cleanBotId) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Mengekstrak teks yang dapat dibaca dari Discord Embed jika pesan bot hanya berisi embed.
+ */
+export function extractEmbedText(message, maxLength = 2000) {
+  const embeds = Array.isArray(message?.embeds) ? message.embeds : [];
+  if (embeds.length === 0) return '';
+  const parts = [];
+  for (const embed of embeds.slice(0, 3)) {
+    const chunk = [];
+    if (embed?.title) chunk.push(String(embed.title).trim());
+    if (embed?.description) chunk.push(String(embed.description).trim());
+    if (Array.isArray(embed?.fields)) {
+      for (const field of embed.fields.slice(0, 10)) {
+        const name = String(field?.name || '').trim();
+        const val = String(field?.value || '').trim();
+        if (name || val) {
+          chunk.push(name && val ? `${name}: ${val}` : name || val);
+        }
+      }
+    }
+    if (embed?.footer?.text) {
+      chunk.push(String(embed.footer.text).trim());
+    }
+    const text = chunk.filter(Boolean).join('\n');
+    if (text) parts.push(text);
+  }
+  return parts.join('\n\n').slice(0, maxLength).trim();
+}
+
+/**
  * Memecah pesan panjang agar tidak melewati batas 2.000 karakter Discord.
  * Menjaga pemisahan di batas paragraf/baris/spasi dan menutup code block jika terpotong.
  */

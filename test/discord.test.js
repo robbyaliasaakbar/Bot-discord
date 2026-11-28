@@ -13,6 +13,7 @@ import {
 } from '../src/utils/memory.js';
 import {
   createBotLoopGuard,
+  extractEmbedText,
   extractMentionedChannels,
   extractMentionedRoles,
   extractMentionedUsers,
@@ -20,6 +21,7 @@ import {
   formatSystemTime,
   isBotSenderAllowed,
   isChannelAllowed,
+  isDirectReplyToBot,
   splitMessage,
 } from '../src/utils/discord.js';
 import {
@@ -2245,6 +2247,52 @@ test('whitelist bot by user_id, rem anti-loop, dan kunci kasta member untuk peng
     isDiscordAdmin: false,
     roleLabel: 'member',
   });
+
+  // Deteksi reply langsung ke bot meski repliedUser ping dimatikan + fallback embed text
+  assert.equal(
+    isDirectReplyToBot(
+      { mentions: { repliedUser: { id: selfBotId } } },
+      selfBotId
+    ),
+    true
+  );
+  assert.equal(
+    isDirectReplyToBot(
+      { mentions: { repliedUser: { id: humanId } } },
+      selfBotId
+    ),
+    false
+  );
+  assert.equal(
+    isDirectReplyToBot(
+      { mentions: { repliedUser: null } },
+      selfBotId,
+      { author: { id: selfBotId } }
+    ),
+    true
+  );
+  assert.equal(
+    isDirectReplyToBot(
+      { mentions: { repliedUser: null } },
+      selfBotId,
+      { author: { id: randomBotId } }
+    ),
+    false
+  );
+
+  const embedText = extractEmbedText({
+    embeds: [
+      {
+        title: 'Status Server',
+        description: 'Semua layanan aktif.',
+        fields: [{ name: 'Uptime', value: '99.9%' }],
+        footer: { text: 'Ibbor Bot' },
+      },
+    ],
+  });
+  assert.match(embedText, /Status Server/);
+  assert.match(embedText, /Semua layanan aktif/);
+  assert.match(embedText, /Uptime: 99\.9%/);
 });
 
 
