@@ -62,12 +62,14 @@ import {
 } from './music/player.js';
 import {
   createBotLoopGuard,
+  extractEmbedText,
   extractMentionedChannels,
   extractMentionedRoles,
   extractMentionedUsers,
   extractPrompt,
   isBotSenderAllowed,
   isChannelAllowed,
+  isDirectReplyToBot,
   splitMessage,
 } from './utils/discord.js';
 import { createBotIpcServer } from './ipc/botIpcServer.js';
@@ -320,6 +322,8 @@ client.on(Events.MessageCreate, async (message) => {
     return;
   }
 
+  let fetchedReference = null;
+  let isReplyToSelf = false;
   if (!isMentioned) {
     if (!isFromBot) {
       const botRole = message.guild.roles.botRoleFor?.(client.user);
@@ -328,8 +332,17 @@ client.on(Events.MessageCreate, async (message) => {
           `[Skip] Pesan di #${message.channel?.name || message.channelId} me-mention Role @${botRole.name}, bukan User/APP @${client.user.username}.`
         );
       }
+      return;
     }
-    return;
+
+    isReplyToSelf = isDirectReplyToBot(message, client.user.id);
+    if (!isReplyToSelf && message.reference?.messageId && !message.mentions?.repliedUser) {
+      fetchedReference = await message.fetchReference().catch(() => null);
+      isReplyToSelf = isDirectReplyToBot(message, client.user.id, fetchedReference);
+    }
+    if (!isReplyToSelf) {
+      return;
+    }
   }
 
   if (isFromBot) {
@@ -348,7 +361,8 @@ client.on(Events.MessageCreate, async (message) => {
   }
 
   // 4. Bersihkan teks prompt dari tag mention bot dan catat mention user/role/channel
-  const prompt = extractPrompt(message, client.user.id);
+  const rawPrompt = extractPrompt(message, client.user.id);
+  const prompt = rawPrompt || (isFromBot ? extractEmbedText(message) : '');
   const mentionedUsers = extractMentionedUsers(message, client.user.id);
   const mentionedRoles = extractMentionedRoles(message);
   const mentionedChannels = extractMentionedChannels(message);
@@ -365,8 +379,8 @@ client.on(Events.MessageCreate, async (message) => {
 
   if (message.reference?.messageId) {
     try {
-      const referenced = await message.fetchReference();
-      const refContent = referenced.content?.trim();
+      const referenced = fetchedReference || (await message.fetchReference());
+      const refContent = referenced.content?.trim() || extractEmbedText(referenced);
       if (refContent || referenced.author) {
         referencedMessage = {
           authorId: referenced.author?.id || 'unknown',

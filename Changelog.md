@@ -6,6 +6,12 @@ Seluruh catatan perubahan penting pada proyek **Aisyah Discord AI Chatbot** dido
 
 ## [2026-11-28]
 
+### v1.12.1 — Deteksi Reply Langsung & Embed dari Bot Whitelist
+**Tanggal:** 28 November 2026
+- **Fixed (`src/utils/discord.js`, `src/index.js`, `test/discord.test.js`):**
+  - Menambahkan `isDirectReplyToBot()` agar Aisyah tetap merespons ketika bot yang masuk whitelist me-reply pesan Aisyah walaupun bot pengirim menonaktifkan ping `repliedUser` (`allowedMentions.repliedUser: false`) sehingga tidak masuk `message.mentions.users`.
+  - Menambahkan fallback `extractEmbedText()` saat bot whitelist membalas hanya dengan Discord Embed tanpa teks pesan biasa.
+
 ### v1.12.0 — Whitelist Respons Bot Lain (`allowedBotUserIds`) & Rem Anti-Loop
 **Tanggal:** 28 November 2026
 - **Added (`src/utils/discord.js`, `src/utils/settings.js`, `src/index.js`, `src/ai.js`, `src/tools/discordTools.js`, `src/config.js`, `.env.example`):**
